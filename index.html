@@ -210,6 +210,10 @@ button:disabled { opacity: .55; cursor: progress; }
 .swing { font-size: .88rem; display: grid; gap: 4px; }
 .swing .row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .swing .lbl { color: var(--muted); }
+.need { background: var(--surface-2); border-radius: 8px; padding: 9px 11px; overflow-wrap: anywhere; }
+.need ul { margin: 2px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.need ul ul { margin-top: 4px; }
+.need .ok { color: var(--good); } .need .bad { color: var(--bad); }
 table.rank td:nth-child(2), table.rank th:nth-child(2), table.roster td:first-child { text-align: left; max-width: 13rem; overflow: hidden; text-overflow: ellipsis; }
 table.rank tr.me td { font-weight: 600; background: var(--surface-2); }
 tr.cutline td { border-top: 2px solid var(--accent); }
@@ -741,7 +745,45 @@ footer a { color: inherit; }
       players.push(p);
       slots.push({ slot, p });
     });
-    return { rid: m.roster_id, now: m.points || 0, proj: (m.points || 0) + remaining, sd: Math.sqrt(variance), players, slots };
+    const out = { rid: m.roster_id, now: m.points || 0, proj: (m.points || 0) + remaining, sd: Math.sqrt(variance), players, slots };
+    out.best = bestLineup(m, scoring, ctx, out);
+    return out;
+  }
+
+  // For playoff odds: assume every manager fixes an obvious lineup mistake before kickoff. A bench player
+  // whose game hasn't started replaces a not-yet-played starter when he's projected clearly higher:
+  // at least SWAP_PTS more and SWAP_FRAC more (an Out or bye starter at 0 goes for anyone over SWAP_PTS).
+  const SWAP_PTS = 3, SWAP_FRAC = 1.2;
+  function bestLineup(m, scoring, ctx, t) {
+    const starters = new Set((m.starters || []).filter(p => p && p !== "0"));
+    const bench = [];
+    for (const pid of m.players || []) {
+      if (starters.has(pid)) continue;
+      const x = ctx.proj.get(pid) || ctx.stats.get(pid);
+      const team = x?.team || x?.player?.team || (isNaN(pid) ? pid : null), g = ctx.game(team);
+      if (g.state !== "pre") continue;
+      const full = x ? Math.max(0, Object.entries(x.stats || {}).reduce((a, [k, v]) => a + v * (scoring[k] || 0), 0)) : 0;
+      if (full < SWAP_PTS) continue;
+      bench.push({ pid, name: playerName(x, pid), pos: x?.player?.position || (isNaN(pid) ? "DEF" : ""), team, actual: 0, full, rem: full, sd: 0.45 * full + 2, st: "pre" });
+    }
+    const slots = t.slots.map(z => ({ ...z })), swaps = [];
+    for (;;) {
+      let pick = null;
+      slots.forEach((z, i) => {
+        if (z.p && z.p.st !== "pre") return;
+        const cur = z.p ? z.p.full : 0, elig = SLOT_ELIG[z.slot];
+        if (!elig) return;
+        for (const b of bench) if (elig.includes(b.pos) && b.full >= cur + SWAP_PTS && b.full >= cur * SWAP_FRAC && (!pick || b.full - cur > pick.gain)) pick = { i, b, gain: b.full - cur };
+      });
+      if (!pick) break;
+      const old = slots[pick.i].p;
+      swaps.push({ out: old ? old.name : "empty slot", in: pick.b.name, gain: pick.gain });
+      slots[pick.i].p = pick.b;
+      bench.splice(bench.indexOf(pick.b), 1);
+    }
+    if (!swaps.length) return { proj: t.proj, players: t.players, swaps };
+    const players = slots.map(z => z.p).filter(Boolean);
+    return { proj: t.now + players.reduce((a, p) => a + p.rem, 0), players, swaps };
   }
 
   // ---------- Correlated week simulation ----------
@@ -773,7 +815,7 @@ footer a { color: inherit; }
     // Everyone with something left to play, with their factor loadings.
     const idx = new Map(), rows = [], nflTeam = new Map(), nflGame = new Map();
     const slot = (map, key) => { if (!map.has(key)) map.set(key, map.size); return map.get(key); };
-    for (const o of outs) for (const t of o.teams) for (const p of t.players) {
+    for (const o of outs) for (const t of o.teams) for (const p of [...t.players, ...(t.best?.players || [])]) {
       if (p.sd <= 0 || idx.has(p.pid)) continue;
       const opp = ctx.opp(p.team);
       let [a, b] = LOAD[p.pos] || [0, 0];
@@ -826,6 +868,14 @@ footer a { color: inherit; }
         let below = 0;
         for (let j = 0; j < n; j++) if (j !== o.iMe && TOT[base + j] < me) below++;
         if (below >= need) med++;
+      }
+      // Same draws, everyone in their best lineup: each team's final score in every sim, for playoff odds.
+      const bparts = o.teams.map(t => (t.best?.players || t.players).filter(p => p.sd > 0).map(p => [idx.get(p.pid) * N, p.sd]));
+      o.bestTot = new Float64Array(N * n); o.N = N; o.rids = o.teams.map(t => t.rid);
+      for (let k = 0; k < N; k++) for (let j = 0; j < n; j++) {
+        let v = o.teams[j].best?.proj ?? o.teams[j].proj;
+        for (const [zb, sd] of bparts[j]) v += sd * Z[zb + k];
+        o.bestTot[k * n + j] = v;
       }
       o.pWin = o.iOpp >= 0 ? win / N : null;
       o.pMed = med / N;
@@ -1388,6 +1438,10 @@ footer a { color: inherit; }
     const maxRatio = baseMax.map((v, i) => v > 0 && basePF[i] > 0 ? Math.min(1.5, Math.max(1, v / basePF[i])) : 1.15);
     const lotto = x.pfSpot && baseMax.some(v => v > 0);
     const live = x.liveWeek?.outlook?.teams ? new Map(x.liveWeek.outlook.teams.map(t => [t.rid, t])) : null;
+    // This week: the correlated player-level draws (QB + his receivers, both sides of one NFL game),
+    // with every team in its best lineup. Other weeks: one draw per team.
+    const lo = x.liveWeek?.outlook, corr = lo?.bestTot ? { tot: lo.bestTot, N: lo.N, col: rids.map(r => lo.rids.indexOf(r)), nn: lo.rids.length } : null;
+    const corrOk = corr && corr.col.every(c => c >= 0);
     const romWeek = new Map(model.weeks.map((w, i) => [w, i]));
     const avg = model.teams.map(t => { const v = t.wk.length ? t.wk.reduce((a, [, q]) => a + q, 0) / t.wk.length : 400; return [t.ppw || 90, v]; });
     // Mean and spread for every team in every remaining week.
@@ -1408,12 +1462,20 @@ footer a { color: inherit; }
     const playoff = new Float64Array(n), bye = new Float64Array(n), seed = new Float64Array(n), lastPl = new Float64Array(n);
     const cond = { hW: [0, 0], hL: [0, 0], mW: [0, 0], mL: [0, 0] };   // [sims, made playoffs] by first-game outcome
     const lotA = new Float64Array(n), lotB = new Float64Array(n), MX = new Float64Array(n);
+    // "What you need": next week's games by winner, and who holds the last spot when you miss
+    const gW = new Float64Array(n), gWm = new Float64Array(n), took = new Float64Array(n), tookLost = new Float64Array(n);
+    let misses = 0, flips = 0, flipSims = 0;   // sims where your win/loss alone (same scores) changes the outcome
+    const firstW = new Int8Array(n);
     const W = new Float64Array(n), PF = new Float64Array(n), sc = new Float64Array(n), off = new Float64Array(n), order = [...Array(n).keys()];
     for (let k = 0; k < S; k++) {
       for (let i = 0; i < n; i++) { W[i] = baseW[i]; PF[i] = basePF[i]; MX[i] = baseMax[i]; off[i] = draw() * 0.06 * (avg[i][0] || 100); }
       let firstH = null, firstM = null;
       weeks.forEach((wk, wi) => {
-        for (let i = 0; i < n; i++) { sc[i] = Math.max(0, wk.mean[i] + (wk.week === x.curWeek && live ? 0 : off[i]) + wk.sd[i] * draw()); PF[i] += sc[i]; MX[i] += sc[i] * maxRatio[i]; }
+        const cw = corrOk && wk.week === x.curWeek ? Math.floor(k * corr.N / S) * corr.nn : -1;
+        for (let i = 0; i < n; i++) {
+          sc[i] = Math.max(0, cw >= 0 ? corr.tot[cw + corr.col[i]] : wk.mean[i] + (wk.week === x.curWeek && live ? 0 : off[i]) + wk.sd[i] * draw());
+          PF[i] += sc[i]; MX[i] += sc[i] * maxRatio[i];
+        }
         for (let i = 0; i < n; i++) { const o = wk.opp[i]; if (o >= 0) W[i] += sc[i] > sc[o] ? 1 : sc[i] === sc[o] ? 0.5 : 0; }
         let meBeat = null;
         if (x.medianGames) {
@@ -1421,7 +1483,10 @@ footer a { color: inherit; }
           for (let i = 0; i < n; i++) if (sc[i] > cut) W[i] += 1;
           meBeat = sc[me] > cut;
         }
-        if (wi === 0) { const o = wk.opp[me]; firstH = o >= 0 ? sc[me] > sc[o] : null; firstM = meBeat; }
+        if (wi === 0) {
+          const o = wk.opp[me]; firstH = o >= 0 ? sc[me] > sc[o] : null; firstM = meBeat;
+          for (let i = 0; i < n; i++) { const q = wk.opp[i]; firstW[i] = q >= 0 && sc[i] > sc[q] ? 1 : 0; }
+        }
       });
       order.sort((a, b) => W[b] - W[a] || PF[b] - PF[a]);
       if (x.pfSpot) applyPfSpot(order, pt, i => PF[i]);
@@ -1431,6 +1496,17 @@ footer a { color: inherit; }
         out.forEach((i, r) => { if (r < LOTTO_GROUP) lotA[i]++; else if (r < 2 * LOTTO_GROUP) lotB[i]++; });
       }
       const made = order.indexOf(me) < pt ? 1 : 0;
+      if (weeks.length) for (let i = 0; i < n; i++) if (firstW[i]) { gW[i]++; gWm[i] += made; }
+      if (pt && !made) { misses++; const t = order[pt - 1]; took[t]++; if (!firstW[t]) tookLost[t]++; }
+      const o1 = weeks.length ? weeks[0].opp[me] : -1;
+      if (pt && o1 >= 0 && firstH !== null) {
+        const d = firstH ? -1 : 1;
+        W[me] += d; W[o1] -= d;
+        const alt = [...Array(n).keys()].sort((a, b) => W[b] - W[a] || PF[b] - PF[a]);
+        if (x.pfSpot) applyPfSpot(alt, pt, i => PF[i]);
+        W[me] -= d; W[o1] += d;
+        flipSims++; if ((alt.indexOf(me) < pt ? 1 : 0) !== made) flips++;
+      }
       if (firstH !== null) { const c = firstH ? cond.hW : cond.hL; c[0]++; c[1] += made; }
       if (firstM !== null) { const c = firstM ? cond.mW : cond.mL; c[0]++; c[1] += made; }
     }
@@ -1438,8 +1514,30 @@ footer a { color: inherit; }
     return {
       pt, byes, lotto, firstWeek: weeks[0]?.week ?? null, regLeft: weeks.length,
       team: rids.map((rid, i) => ({ rid, playoff: playoff[i] / S, bye: bye[i] / S, seed: seed[i] / S, last: lastPl[i] / S, maxPf: baseMax[i], lotA: lotA[i] / S, lotB: lotB[i] / S })),
-      me, swing: { winH: rate(cond.hW), loseH: rate(cond.hL), winM: rate(cond.mW), loseM: rate(cond.mL) }
+      me, swing: { winH: rate(cond.hW), loseH: rate(cond.hL), winM: rate(cond.mW), loseM: rate(cond.mL) },
+      need: needsFrom(weeks[0], { gW, gWm, took, tookLost, misses, basePF, rids, me, S, resultMatters: flipSims ? flips / flipSims : null }),
+      corr: !!corrOk, swaps: corrOk ? lo.teams.filter(t => t.best?.swaps?.length).map(t => ({ rid: t.rid, swaps: t.best.swaps })) : []
     };
+  }
+
+  // Next week's games that move your odds (made playoffs when A wins vs when B wins), and the teams
+  // holding the last playoff spot in the simulations where you miss, with the points-for gap to them.
+  function needsFrom(wk, z) {
+    if (!wk) return null;
+    const { gW, gWm, took, tookLost, misses, basePF, rids, me, S, resultMatters } = z, n = rids.length;
+    const games = [], seen = new Set();
+    for (let a = 0; a < n; a++) {
+      const b = wk.opp[a];
+      if (b < 0 || seen.has(a)) continue;
+      seen.add(a); seen.add(b);
+      const pa = gW[a] ? gWm[a] / gW[a] : null, pb = gW[b] ? gWm[b] / gW[b] : null;
+      games.push({ a: rids[a], b: rids[b], pa, pb, mine: a === me || b === me, aIsMe: a === me });
+    }
+    const takers = [];
+    for (let i = 0; i < n; i++) if (i !== me && took[i] && took[i] / misses >= 0.05)
+      takers.push({ rid: rids[i], share: took[i] / misses, lostShare: tookLost[i] / took[i], opp: wk.opp[i] >= 0 ? rids[wk.opp[i]] : null, gap: basePF[me] - basePF[i] });
+    takers.sort((p, q) => q.share - p.share);
+    return { week: wk.week, games, takers, misses, sims: S, resultMatters };
   }
 
   // ESPN's percent rostered: Sleeper doesn't publish one. Catches players who are owned nearly
@@ -1704,6 +1802,46 @@ footer a { color: inherit; }
   const pc = p => p == null ? "–" : pctRound(p);
   const dv = n => Math.round(n).toLocaleString();
 
+  // What you need this week, in words: your game, the other games worth rooting for, and who takes
+  // your spot when you miss (with the points-for gap in "last spot: most points" leagues).
+  function needBox(x, o) {
+    const nd = o.need, mine = o.team[o.me], p = mine.playoff, nm = rid => esc(x.nameOf(rid));
+    const last = o.regLeft === 1, f2 = v => Math.abs(v).toFixed(2);
+    const status = p >= 0.9995 ? `<b class="ok">In</b> in all ${nd.sims.toLocaleString()} simulations${last ? "" : " (not a mathematical clinch)"}`
+      : p <= 0.0005 ? `<b class="bad">Out</b> in all ${nd.sims.toLocaleString()} simulations` : `<b class="num">${pc(p)}</b> to make it`;
+    const lines = [];
+    const g = nd.games.find(z => z.mine);
+    if (g && p > 0.0005 && p < 0.9995) {
+      const [win, lose] = g.aIsMe ? [g.pa, g.pb] : [g.pb, g.pa], opp = g.aIsMe ? g.b : g.a;
+      if (win != null && lose != null) lines.push(Math.abs(win - lose) < 0.03
+        ? `<li>Your game vs ${nm(opp)} barely matters: win → ${pc(win)}, lose → ${pc(lose)}.</li>`
+        : nd.resultMatters != null && nd.resultMatters < 0.01
+        ? `<li>Your win or loss vs ${nm(opp)} doesn't decide it by itself; your points do. Win → ${pc(win)}, lose → ${pc(lose)}, only because a loss usually comes with a low score.</li>`
+        : `<li>Beat ${nm(opp)}: win → <b class="num">${pc(win)}</b>, lose → <b class="num">${pc(lose)}</b>.</li>`);
+    }
+    const root = nd.games.filter(z => !z.mine && z.pa != null && z.pb != null && Math.abs(z.pa - z.pb) >= 0.03)
+      .sort((a, b) => Math.abs(b.pa - b.pb) - Math.abs(a.pa - a.pb)).slice(0, 4);
+    for (const z of root) {
+      const [w, l, pw, pl] = z.pa > z.pb ? [z.a, z.b, z.pa, z.pb] : [z.b, z.a, z.pb, z.pa];
+      lines.push(`<li>Root for ${nm(w)} over ${nm(l)}: <b class="num">${pc(pw)}</b> vs ${pc(pl)}.</li>`);
+    }
+    if (p > 0.0005 && p < 0.9995 && nd.takers.length) {
+      const who = nd.takers.slice(0, 4).map(t => {
+        const when = t.opp == null ? "" : t.lostShare >= 0.95 ? ` (only if they lose to ${nm(t.opp)})` : t.lostShare <= 0.05 ? ` (only if they beat ${nm(t.opp)})` : "";
+        const race = x.pfSpot && last ? (t.gap > 0 ? ` You lead them by <b class="num">${f2(t.gap)}</b> points for: don't get outscored by more than that this week.`
+          : ` They lead you by <b class="num">${f2(t.gap)}</b> points for: outscore them by more than that.`) : "";
+        return `<li><b>${nm(t.rid)}</b>${when}: ${Math.round(t.share * 100)}% of the times you miss.${race}</li>`;
+      });
+      lines.push(`<li>When you miss, the last spot usually goes to:<ul>${who.join("")}</ul></li>`);
+    }
+    return `<div class="swing need"><span class="ptiny">What you need · week ${nd.week}${last ? " (last regular-season week)" : ""}</span>
+      <div>${status}</div>${lines.length ? `<ul>${lines.join("")}</ul>` : ""}
+      <p class="ptiny">From ${nd.sims.toLocaleString()} simulated ${last ? "weeks" : "seasons"} using this week's projections${o.corr ? ", with players who share an NFL offense or game moving together (a QB and his receivers, even on different fantasy teams)" : ""}${x.pfSpot ? "; the last spot goes to the most points for among teams outside the top " + (o.pt - 1) + " by record" : "; ties broken on points for"}.</p>
+      ${o.corr ? `<details class="ptiny"><summary>Assumes everyone starts their best lineup${o.swaps.length ? ` (${o.swaps.reduce((a, t) => a + t.swaps.length, 0)} fixes)` : " (no fixes needed)"}</summary>
+        <p>A bench player whose game hasn't started goes in when he's projected at least ${SWAP_PTS} points and ${Math.round((SWAP_FRAC - 1) * 100)}% more than the starter.</p>
+        ${o.swaps.length ? `<ul>${o.swaps.map(t => `<li>${nm(t.rid)}: ${t.swaps.map(w => `${esc(w.in)} for ${esc(w.out)} (+${w.gain.toFixed(1)})`).join(", ")}</li>`).join("")}</ul>` : ""}</details>` : ""}</div>`;
+  }
+
   function lottoSection(x, o) {
     const mine = o.team[o.me], g = LOTTO_GROUP;
     const rows = [...o.team].sort((a, b) => a.maxPf - b.maxPf);
@@ -1756,6 +1894,7 @@ footer a { color: inherit; }
         ${swingRow("Matchup", sw.winH, sw.loseH, "Win", "Lose")}
         ${x.medianGames ? swingRow("Median", sw.winM, sw.loseM, "Beat", "Miss") : ""}
       </div>` : ""}
+      ${o.pt && !tank && o.need ? needBox(x, o) : ""}
       ${!x.settings.playoff_week_start ? `<p class="ptiny">No playoff start week is set in Sleeper, so this assumes the regular season ends after week 14.</p>` : ""}
       <div class="tablewrap"><table class="rank">
         <thead><tr><th>#</th><th>Team</th><th>Record</th><th>Proj/wk</th><th>Playoffs</th>${o.byes ? "<th>Bye</th>" : ""}</tr></thead>
