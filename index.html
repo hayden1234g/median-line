@@ -1414,7 +1414,7 @@ footer a { color: inherit; }
     const lotA = new Float64Array(n), lotB = new Float64Array(n), MX = new Float64Array(n);
     // "What you need": next week's games by winner, and who holds the last spot when you miss
     const gW = new Float64Array(n), gWm = new Float64Array(n), took = new Float64Array(n), tookLost = new Float64Array(n);
-    let misses = 0;
+    let misses = 0, flips = 0, flipSims = 0;   // sims where your win/loss alone (same scores) changes the outcome
     const firstW = new Int8Array(n);
     const W = new Float64Array(n), PF = new Float64Array(n), sc = new Float64Array(n), off = new Float64Array(n), order = [...Array(n).keys()];
     for (let k = 0; k < S; k++) {
@@ -1444,6 +1444,15 @@ footer a { color: inherit; }
       const made = order.indexOf(me) < pt ? 1 : 0;
       if (weeks.length) for (let i = 0; i < n; i++) if (firstW[i]) { gW[i]++; gWm[i] += made; }
       if (pt && !made) { misses++; const t = order[pt - 1]; took[t]++; if (!firstW[t]) tookLost[t]++; }
+      const o1 = weeks.length ? weeks[0].opp[me] : -1;
+      if (pt && o1 >= 0 && firstH !== null) {
+        const d = firstH ? -1 : 1;
+        W[me] += d; W[o1] -= d;
+        const alt = [...Array(n).keys()].sort((a, b) => W[b] - W[a] || PF[b] - PF[a]);
+        if (x.pfSpot) applyPfSpot(alt, pt, i => PF[i]);
+        W[me] -= d; W[o1] += d;
+        flipSims++; if ((alt.indexOf(me) < pt ? 1 : 0) !== made) flips++;
+      }
       if (firstH !== null) { const c = firstH ? cond.hW : cond.hL; c[0]++; c[1] += made; }
       if (firstM !== null) { const c = firstM ? cond.mW : cond.mL; c[0]++; c[1] += made; }
     }
@@ -1452,7 +1461,7 @@ footer a { color: inherit; }
       pt, byes, lotto, firstWeek: weeks[0]?.week ?? null, regLeft: weeks.length,
       team: rids.map((rid, i) => ({ rid, playoff: playoff[i] / S, bye: bye[i] / S, seed: seed[i] / S, last: lastPl[i] / S, maxPf: baseMax[i], lotA: lotA[i] / S, lotB: lotB[i] / S })),
       me, swing: { winH: rate(cond.hW), loseH: rate(cond.hL), winM: rate(cond.mW), loseM: rate(cond.mL) },
-      need: needsFrom(weeks[0], { gW, gWm, took, tookLost, misses, basePF, rids, me, S })
+      need: needsFrom(weeks[0], { gW, gWm, took, tookLost, misses, basePF, rids, me, S, resultMatters: flipSims ? flips / flipSims : null })
     };
   }
 
@@ -1460,7 +1469,7 @@ footer a { color: inherit; }
   // holding the last playoff spot in the simulations where you miss, with the points-for gap to them.
   function needsFrom(wk, z) {
     if (!wk) return null;
-    const { gW, gWm, took, tookLost, misses, basePF, rids, me, S } = z, n = rids.length;
+    const { gW, gWm, took, tookLost, misses, basePF, rids, me, S, resultMatters } = z, n = rids.length;
     const games = [], seen = new Set();
     for (let a = 0; a < n; a++) {
       const b = wk.opp[a];
@@ -1473,7 +1482,7 @@ footer a { color: inherit; }
     for (let i = 0; i < n; i++) if (i !== me && took[i] && took[i] / misses >= 0.05)
       takers.push({ rid: rids[i], share: took[i] / misses, lostShare: tookLost[i] / took[i], opp: wk.opp[i] >= 0 ? rids[wk.opp[i]] : null, gap: basePF[me] - basePF[i] });
     takers.sort((p, q) => q.share - p.share);
-    return { week: wk.week, games, takers, misses, sims: S };
+    return { week: wk.week, games, takers, misses, sims: S, resultMatters };
   }
 
   // ESPN's percent rostered: Sleeper doesn't publish one. Catches players who are owned nearly
@@ -1751,6 +1760,8 @@ footer a { color: inherit; }
       const [win, lose] = g.aIsMe ? [g.pa, g.pb] : [g.pb, g.pa], opp = g.aIsMe ? g.b : g.a;
       if (win != null && lose != null) lines.push(Math.abs(win - lose) < 0.03
         ? `<li>Your game vs ${nm(opp)} barely matters: win → ${pc(win)}, lose → ${pc(lose)}.</li>`
+        : nd.resultMatters != null && nd.resultMatters < 0.01
+        ? `<li>Your win or loss vs ${nm(opp)} doesn't decide it by itself; your points do. Win → ${pc(win)}, lose → ${pc(lose)}, only because a loss usually comes with a low score.</li>`
         : `<li>Beat ${nm(opp)}: win → <b class="num">${pc(win)}</b>, lose → <b class="num">${pc(lose)}</b>.</li>`);
     }
     const root = nd.games.filter(z => !z.mine && z.pa != null && z.pb != null && Math.abs(z.pa - z.pb) >= 0.03)
