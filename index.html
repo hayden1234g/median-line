@@ -210,6 +210,10 @@ button:disabled { opacity: .55; cursor: progress; }
 .swing { font-size: .88rem; display: grid; gap: 4px; }
 .swing .row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .swing .lbl { color: var(--muted); }
+.need { background: var(--surface-2); border-radius: 8px; padding: 9px 11px; overflow-wrap: anywhere; }
+.need ul { margin: 2px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.need ul ul { margin-top: 4px; }
+.need .ok { color: var(--good); } .need .bad { color: var(--bad); }
 table.rank td:nth-child(2), table.rank th:nth-child(2), table.roster td:first-child { text-align: left; max-width: 13rem; overflow: hidden; text-overflow: ellipsis; }
 table.rank tr.me td { font-weight: 600; background: var(--surface-2); }
 tr.cutline td { border-top: 2px solid var(--accent); }
@@ -1408,6 +1412,10 @@ footer a { color: inherit; }
     const playoff = new Float64Array(n), bye = new Float64Array(n), seed = new Float64Array(n), lastPl = new Float64Array(n);
     const cond = { hW: [0, 0], hL: [0, 0], mW: [0, 0], mL: [0, 0] };   // [sims, made playoffs] by first-game outcome
     const lotA = new Float64Array(n), lotB = new Float64Array(n), MX = new Float64Array(n);
+    // "What you need": next week's games by winner, and who holds the last spot when you miss
+    const gW = new Float64Array(n), gWm = new Float64Array(n), took = new Float64Array(n), tookLost = new Float64Array(n);
+    let misses = 0;
+    const firstW = new Int8Array(n);
     const W = new Float64Array(n), PF = new Float64Array(n), sc = new Float64Array(n), off = new Float64Array(n), order = [...Array(n).keys()];
     for (let k = 0; k < S; k++) {
       for (let i = 0; i < n; i++) { W[i] = baseW[i]; PF[i] = basePF[i]; MX[i] = baseMax[i]; off[i] = draw() * 0.06 * (avg[i][0] || 100); }
@@ -1421,7 +1429,10 @@ footer a { color: inherit; }
           for (let i = 0; i < n; i++) if (sc[i] > cut) W[i] += 1;
           meBeat = sc[me] > cut;
         }
-        if (wi === 0) { const o = wk.opp[me]; firstH = o >= 0 ? sc[me] > sc[o] : null; firstM = meBeat; }
+        if (wi === 0) {
+          const o = wk.opp[me]; firstH = o >= 0 ? sc[me] > sc[o] : null; firstM = meBeat;
+          for (let i = 0; i < n; i++) { const q = wk.opp[i]; firstW[i] = q >= 0 && sc[i] > sc[q] ? 1 : 0; }
+        }
       });
       order.sort((a, b) => W[b] - W[a] || PF[b] - PF[a]);
       if (x.pfSpot) applyPfSpot(order, pt, i => PF[i]);
@@ -1431,6 +1442,8 @@ footer a { color: inherit; }
         out.forEach((i, r) => { if (r < LOTTO_GROUP) lotA[i]++; else if (r < 2 * LOTTO_GROUP) lotB[i]++; });
       }
       const made = order.indexOf(me) < pt ? 1 : 0;
+      if (weeks.length) for (let i = 0; i < n; i++) if (firstW[i]) { gW[i]++; gWm[i] += made; }
+      if (pt && !made) { misses++; const t = order[pt - 1]; took[t]++; if (!firstW[t]) tookLost[t]++; }
       if (firstH !== null) { const c = firstH ? cond.hW : cond.hL; c[0]++; c[1] += made; }
       if (firstM !== null) { const c = firstM ? cond.mW : cond.mL; c[0]++; c[1] += made; }
     }
@@ -1438,8 +1451,29 @@ footer a { color: inherit; }
     return {
       pt, byes, lotto, firstWeek: weeks[0]?.week ?? null, regLeft: weeks.length,
       team: rids.map((rid, i) => ({ rid, playoff: playoff[i] / S, bye: bye[i] / S, seed: seed[i] / S, last: lastPl[i] / S, maxPf: baseMax[i], lotA: lotA[i] / S, lotB: lotB[i] / S })),
-      me, swing: { winH: rate(cond.hW), loseH: rate(cond.hL), winM: rate(cond.mW), loseM: rate(cond.mL) }
+      me, swing: { winH: rate(cond.hW), loseH: rate(cond.hL), winM: rate(cond.mW), loseM: rate(cond.mL) },
+      need: needsFrom(weeks[0], { gW, gWm, took, tookLost, misses, basePF, rids, me, S })
     };
+  }
+
+  // Next week's games that move your odds (made playoffs when A wins vs when B wins), and the teams
+  // holding the last playoff spot in the simulations where you miss, with the points-for gap to them.
+  function needsFrom(wk, z) {
+    if (!wk) return null;
+    const { gW, gWm, took, tookLost, misses, basePF, rids, me, S } = z, n = rids.length;
+    const games = [], seen = new Set();
+    for (let a = 0; a < n; a++) {
+      const b = wk.opp[a];
+      if (b < 0 || seen.has(a)) continue;
+      seen.add(a); seen.add(b);
+      const pa = gW[a] ? gWm[a] / gW[a] : null, pb = gW[b] ? gWm[b] / gW[b] : null;
+      games.push({ a: rids[a], b: rids[b], pa, pb, mine: a === me || b === me, aIsMe: a === me });
+    }
+    const takers = [];
+    for (let i = 0; i < n; i++) if (i !== me && took[i] && took[i] / misses >= 0.05)
+      takers.push({ rid: rids[i], share: took[i] / misses, lostShare: tookLost[i] / took[i], opp: wk.opp[i] >= 0 ? rids[wk.opp[i]] : null, gap: basePF[me] - basePF[i] });
+    takers.sort((p, q) => q.share - p.share);
+    return { week: wk.week, games, takers, misses, sims: S };
   }
 
   // ESPN's percent rostered: Sleeper doesn't publish one. Catches players who are owned nearly
@@ -1704,6 +1738,41 @@ footer a { color: inherit; }
   const pc = p => p == null ? "–" : pctRound(p);
   const dv = n => Math.round(n).toLocaleString();
 
+  // What you need this week, in words: your game, the other games worth rooting for, and who takes
+  // your spot when you miss (with the points-for gap in "last spot: most points" leagues).
+  function needBox(x, o) {
+    const nd = o.need, mine = o.team[o.me], p = mine.playoff, nm = rid => esc(x.nameOf(rid));
+    const last = o.regLeft === 1, f2 = v => Math.abs(v).toFixed(2);
+    const status = p >= 0.9995 ? `<b class="ok">In</b> in all ${nd.sims.toLocaleString()} simulations${last ? "" : " (not a mathematical clinch)"}`
+      : p <= 0.0005 ? `<b class="bad">Out</b> in all ${nd.sims.toLocaleString()} simulations` : `<b class="num">${pc(p)}</b> to make it`;
+    const lines = [];
+    const g = nd.games.find(z => z.mine);
+    if (g && p > 0.0005 && p < 0.9995) {
+      const [win, lose] = g.aIsMe ? [g.pa, g.pb] : [g.pb, g.pa], opp = g.aIsMe ? g.b : g.a;
+      if (win != null && lose != null) lines.push(Math.abs(win - lose) < 0.03
+        ? `<li>Your game vs ${nm(opp)} barely matters: win → ${pc(win)}, lose → ${pc(lose)}.</li>`
+        : `<li>Beat ${nm(opp)}: win → <b class="num">${pc(win)}</b>, lose → <b class="num">${pc(lose)}</b>.</li>`);
+    }
+    const root = nd.games.filter(z => !z.mine && z.pa != null && z.pb != null && Math.abs(z.pa - z.pb) >= 0.03)
+      .sort((a, b) => Math.abs(b.pa - b.pb) - Math.abs(a.pa - a.pb)).slice(0, 4);
+    for (const z of root) {
+      const [w, l, pw, pl] = z.pa > z.pb ? [z.a, z.b, z.pa, z.pb] : [z.b, z.a, z.pb, z.pa];
+      lines.push(`<li>Root for ${nm(w)} over ${nm(l)}: <b class="num">${pc(pw)}</b> vs ${pc(pl)}.</li>`);
+    }
+    if (p > 0.0005 && p < 0.9995 && nd.takers.length) {
+      const who = nd.takers.slice(0, 4).map(t => {
+        const when = t.opp == null ? "" : t.lostShare >= 0.95 ? ` (only if they lose to ${nm(t.opp)})` : t.lostShare <= 0.05 ? ` (only if they beat ${nm(t.opp)})` : "";
+        const race = x.pfSpot && last ? (t.gap > 0 ? ` You lead them by <b class="num">${f2(t.gap)}</b> points for: don't get outscored by more than that this week.`
+          : ` They lead you by <b class="num">${f2(t.gap)}</b> points for: outscore them by more than that.`) : "";
+        return `<li><b>${nm(t.rid)}</b>${when}: ${Math.round(t.share * 100)}% of the times you miss.${race}</li>`;
+      });
+      lines.push(`<li>When you miss, the last spot usually goes to:<ul>${who.join("")}</ul></li>`);
+    }
+    return `<div class="swing need"><span class="ptiny">What you need · week ${nd.week}${last ? " (last regular-season week)" : ""}</span>
+      <div>${status}</div>${lines.length ? `<ul>${lines.join("")}</ul>` : ""}
+      <p class="ptiny">From ${nd.sims.toLocaleString()} simulated ${last ? "weeks" : "seasons"} using this week's projections${x.pfSpot ? "; the last spot goes to the most points for among teams outside the top " + (o.pt - 1) + " by record" : "; ties broken on points for"}.</p></div>`;
+  }
+
   function lottoSection(x, o) {
     const mine = o.team[o.me], g = LOTTO_GROUP;
     const rows = [...o.team].sort((a, b) => a.maxPf - b.maxPf);
@@ -1756,6 +1825,7 @@ footer a { color: inherit; }
         ${swingRow("Matchup", sw.winH, sw.loseH, "Win", "Lose")}
         ${x.medianGames ? swingRow("Median", sw.winM, sw.loseM, "Beat", "Miss") : ""}
       </div>` : ""}
+      ${o.pt && !tank && o.need ? needBox(x, o) : ""}
       ${!x.settings.playoff_week_start ? `<p class="ptiny">No playoff start week is set in Sleeper, so this assumes the regular season ends after week 14.</p>` : ""}
       <div class="tablewrap"><table class="rank">
         <thead><tr><th>#</th><th>Team</th><th>Record</th><th>Proj/wk</th><th>Playoffs</th>${o.byes ? "<th>Bye</th>" : ""}</tr></thead>
