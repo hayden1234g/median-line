@@ -745,7 +745,45 @@ footer a { color: inherit; }
       players.push(p);
       slots.push({ slot, p });
     });
-    return { rid: m.roster_id, now: m.points || 0, proj: (m.points || 0) + remaining, sd: Math.sqrt(variance), players, slots };
+    const out = { rid: m.roster_id, now: m.points || 0, proj: (m.points || 0) + remaining, sd: Math.sqrt(variance), players, slots };
+    out.best = bestLineup(m, scoring, ctx, out);
+    return out;
+  }
+
+  // For playoff odds: assume every manager fixes an obvious lineup mistake before kickoff. A bench player
+  // whose game hasn't started replaces a not-yet-played starter when he's projected clearly higher:
+  // at least SWAP_PTS more and SWAP_FRAC more (an Out or bye starter at 0 goes for anyone over SWAP_PTS).
+  const SWAP_PTS = 3, SWAP_FRAC = 1.2;
+  function bestLineup(m, scoring, ctx, t) {
+    const starters = new Set((m.starters || []).filter(p => p && p !== "0"));
+    const bench = [];
+    for (const pid of m.players || []) {
+      if (starters.has(pid)) continue;
+      const x = ctx.proj.get(pid) || ctx.stats.get(pid);
+      const team = x?.team || x?.player?.team || (isNaN(pid) ? pid : null), g = ctx.game(team);
+      if (g.state !== "pre") continue;
+      const full = x ? Math.max(0, Object.entries(x.stats || {}).reduce((a, [k, v]) => a + v * (scoring[k] || 0), 0)) : 0;
+      if (full < SWAP_PTS) continue;
+      bench.push({ pid, name: playerName(x, pid), pos: x?.player?.position || (isNaN(pid) ? "DEF" : ""), team, actual: 0, full, rem: full, sd: 0.45 * full + 2, st: "pre" });
+    }
+    const slots = t.slots.map(z => ({ ...z })), swaps = [];
+    for (;;) {
+      let pick = null;
+      slots.forEach((z, i) => {
+        if (z.p && z.p.st !== "pre") return;
+        const cur = z.p ? z.p.full : 0, elig = SLOT_ELIG[z.slot];
+        if (!elig) return;
+        for (const b of bench) if (elig.includes(b.pos) && b.full >= cur + SWAP_PTS && b.full >= cur * SWAP_FRAC && (!pick || b.full - cur > pick.gain)) pick = { i, b, gain: b.full - cur };
+      });
+      if (!pick) break;
+      const old = slots[pick.i].p;
+      swaps.push({ out: old ? old.name : "empty slot", in: pick.b.name, gain: pick.gain });
+      slots[pick.i].p = pick.b;
+      bench.splice(bench.indexOf(pick.b), 1);
+    }
+    if (!swaps.length) return { proj: t.proj, players: t.players, swaps };
+    const players = slots.map(z => z.p).filter(Boolean);
+    return { proj: t.now + players.reduce((a, p) => a + p.rem, 0), players, swaps };
   }
 
   // ---------- Correlated week simulation ----------
@@ -777,7 +815,7 @@ footer a { color: inherit; }
     // Everyone with something left to play, with their factor loadings.
     const idx = new Map(), rows = [], nflTeam = new Map(), nflGame = new Map();
     const slot = (map, key) => { if (!map.has(key)) map.set(key, map.size); return map.get(key); };
-    for (const o of outs) for (const t of o.teams) for (const p of t.players) {
+    for (const o of outs) for (const t of o.teams) for (const p of [...t.players, ...(t.best?.players || [])]) {
       if (p.sd <= 0 || idx.has(p.pid)) continue;
       const opp = ctx.opp(p.team);
       let [a, b] = LOAD[p.pos] || [0, 0];
@@ -830,6 +868,14 @@ footer a { color: inherit; }
         let below = 0;
         for (let j = 0; j < n; j++) if (j !== o.iMe && TOT[base + j] < me) below++;
         if (below >= need) med++;
+      }
+      // Same draws, everyone in their best lineup: each team's final score in every sim, for playoff odds.
+      const bparts = o.teams.map(t => (t.best?.players || t.players).filter(p => p.sd > 0).map(p => [idx.get(p.pid) * N, p.sd]));
+      o.bestTot = new Float64Array(N * n); o.N = N; o.rids = o.teams.map(t => t.rid);
+      for (let k = 0; k < N; k++) for (let j = 0; j < n; j++) {
+        let v = o.teams[j].best?.proj ?? o.teams[j].proj;
+        for (const [zb, sd] of bparts[j]) v += sd * Z[zb + k];
+        o.bestTot[k * n + j] = v;
       }
       o.pWin = o.iOpp >= 0 ? win / N : null;
       o.pMed = med / N;
@@ -1392,6 +1438,10 @@ footer a { color: inherit; }
     const maxRatio = baseMax.map((v, i) => v > 0 && basePF[i] > 0 ? Math.min(1.5, Math.max(1, v / basePF[i])) : 1.15);
     const lotto = x.pfSpot && baseMax.some(v => v > 0);
     const live = x.liveWeek?.outlook?.teams ? new Map(x.liveWeek.outlook.teams.map(t => [t.rid, t])) : null;
+    // This week: the correlated player-level draws (QB + his receivers, both sides of one NFL game),
+    // with every team in its best lineup. Other weeks: one draw per team.
+    const lo = x.liveWeek?.outlook, corr = lo?.bestTot ? { tot: lo.bestTot, N: lo.N, col: rids.map(r => lo.rids.indexOf(r)), nn: lo.rids.length } : null;
+    const corrOk = corr && corr.col.every(c => c >= 0);
     const romWeek = new Map(model.weeks.map((w, i) => [w, i]));
     const avg = model.teams.map(t => { const v = t.wk.length ? t.wk.reduce((a, [, q]) => a + q, 0) / t.wk.length : 400; return [t.ppw || 90, v]; });
     // Mean and spread for every team in every remaining week.
@@ -1421,7 +1471,11 @@ footer a { color: inherit; }
       for (let i = 0; i < n; i++) { W[i] = baseW[i]; PF[i] = basePF[i]; MX[i] = baseMax[i]; off[i] = draw() * 0.06 * (avg[i][0] || 100); }
       let firstH = null, firstM = null;
       weeks.forEach((wk, wi) => {
-        for (let i = 0; i < n; i++) { sc[i] = Math.max(0, wk.mean[i] + (wk.week === x.curWeek && live ? 0 : off[i]) + wk.sd[i] * draw()); PF[i] += sc[i]; MX[i] += sc[i] * maxRatio[i]; }
+        const cw = corrOk && wk.week === x.curWeek ? Math.floor(k * corr.N / S) * corr.nn : -1;
+        for (let i = 0; i < n; i++) {
+          sc[i] = Math.max(0, cw >= 0 ? corr.tot[cw + corr.col[i]] : wk.mean[i] + (wk.week === x.curWeek && live ? 0 : off[i]) + wk.sd[i] * draw());
+          PF[i] += sc[i]; MX[i] += sc[i] * maxRatio[i];
+        }
         for (let i = 0; i < n; i++) { const o = wk.opp[i]; if (o >= 0) W[i] += sc[i] > sc[o] ? 1 : sc[i] === sc[o] ? 0.5 : 0; }
         let meBeat = null;
         if (x.medianGames) {
@@ -1461,7 +1515,8 @@ footer a { color: inherit; }
       pt, byes, lotto, firstWeek: weeks[0]?.week ?? null, regLeft: weeks.length,
       team: rids.map((rid, i) => ({ rid, playoff: playoff[i] / S, bye: bye[i] / S, seed: seed[i] / S, last: lastPl[i] / S, maxPf: baseMax[i], lotA: lotA[i] / S, lotB: lotB[i] / S })),
       me, swing: { winH: rate(cond.hW), loseH: rate(cond.hL), winM: rate(cond.mW), loseM: rate(cond.mL) },
-      need: needsFrom(weeks[0], { gW, gWm, took, tookLost, misses, basePF, rids, me, S, resultMatters: flipSims ? flips / flipSims : null })
+      need: needsFrom(weeks[0], { gW, gWm, took, tookLost, misses, basePF, rids, me, S, resultMatters: flipSims ? flips / flipSims : null }),
+      corr: !!corrOk, swaps: corrOk ? lo.teams.filter(t => t.best?.swaps?.length).map(t => ({ rid: t.rid, swaps: t.best.swaps })) : []
     };
   }
 
@@ -1781,7 +1836,10 @@ footer a { color: inherit; }
     }
     return `<div class="swing need"><span class="ptiny">What you need · week ${nd.week}${last ? " (last regular-season week)" : ""}</span>
       <div>${status}</div>${lines.length ? `<ul>${lines.join("")}</ul>` : ""}
-      <p class="ptiny">From ${nd.sims.toLocaleString()} simulated ${last ? "weeks" : "seasons"} using this week's projections${x.pfSpot ? "; the last spot goes to the most points for among teams outside the top " + (o.pt - 1) + " by record" : "; ties broken on points for"}.</p></div>`;
+      <p class="ptiny">From ${nd.sims.toLocaleString()} simulated ${last ? "weeks" : "seasons"} using this week's projections${o.corr ? ", with players who share an NFL offense or game moving together (a QB and his receivers, even on different fantasy teams)" : ""}${x.pfSpot ? "; the last spot goes to the most points for among teams outside the top " + (o.pt - 1) + " by record" : "; ties broken on points for"}.</p>
+      ${o.corr ? `<details class="ptiny"><summary>Assumes everyone starts their best lineup${o.swaps.length ? ` (${o.swaps.reduce((a, t) => a + t.swaps.length, 0)} fixes)` : " (no fixes needed)"}</summary>
+        <p>A bench player whose game hasn't started goes in when he's projected at least ${SWAP_PTS} points and ${Math.round((SWAP_FRAC - 1) * 100)}% more than the starter.</p>
+        ${o.swaps.length ? `<ul>${o.swaps.map(t => `<li>${nm(t.rid)}: ${t.swaps.map(w => `${esc(w.in)} for ${esc(w.out)} (+${w.gain.toFixed(1)})`).join(", ")}</li>`).join("")}</ul>` : ""}</details>` : ""}</div>`;
   }
 
   function lottoSection(x, o) {
