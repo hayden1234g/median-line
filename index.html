@@ -318,7 +318,7 @@ table.roster tfoot td:first-child { max-width: none; white-space: normal; }
 #drawer .grp { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin: 14px 6px 4px; }
 #drawer .item { display: flex; align-items: center; gap: 6px; border-radius: 8px; }
 #drawer .item.on { background: var(--surface-2); }
-#drawer .go { flex: 1; text-align: left; background: none; border: 0; padding: 10px 8px; color: var(--fg); font-size: 15px; font-weight: 400; }
+#drawer .go { text-decoration: none; display: block; flex: 1; text-align: left; background: none; border: 0; padding: 10px 8px; color: var(--fg); font-size: 15px; font-weight: 400; }
 #drawer .item.on .go { color: var(--accent); font-weight: 600; }
 #drawer .pin { background: none; border: 0; font-size: 17px; color: var(--muted); padding: 6px 8px; font-weight: 400; }
 #drawer .pin.on { color: var(--even); }
@@ -2002,7 +2002,8 @@ footer a { color: inherit; }
     $("drawer").innerHTML = NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.map(([k, l]) => `<div class="item ${k === cur ? "on" : ""}">
         <button type="button" class="go" data-tab="${k}">${l}</button>
         <button type="button" class="pin ${hot.includes(k) ? "on" : ""}" data-pin="${k}" aria-label="Pin ${l} to the top bar">${hot.includes(k) ? "&#9733;" : "&#9734;"}</button>
-      </div>`).join("")).join("");
+      </div>`).join("")).join("") +
+      `<div class="grp">Other sports</div><div class="item"><a class="go" href="hoops.html">Dynasty basketball rankings</a></div>`;
   }
   const toggleDrawer = open => { $("drawer").hidden = !open; $("scrim").hidden = !open; };
 

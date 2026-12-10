@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Dynasty Hoops</title>
+<link rel="icon" type="image/png" sizes="512x512" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Same palette and parts as Median Line (index.html), trimmed to what the rankings page uses. */
+:root {
+  --bg: #0f1115; --surface: #171a21; --surface-2: #1e222b; --fg: #e7e9ee; --muted: #8b93a3; --line: #2a2f3a;
+  --accent: #ff7a1a; --accent-ink: #111111;
+  --good: #3ecf8e; --good-bg: rgba(62, 207, 142, .15);
+  --bad: #ff5d6c; --bad-bg: rgba(255, 93, 108, .15);
+  --display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--body); padding-block: 0 48px; }
+.wrap { max-width: 860px; margin: 16px auto 0; display: grid; gap: 14px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap > * { min-width: 0; }
+[hidden] { display: none !important; }
+.num { font-variant-numeric: tabular-nums; }
+input, select, button, textarea { font: inherit; color: inherit; }
+select, input[type="search"] { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-width: 0; }
+button { border: 1px solid transparent; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 600; background: var(--accent); color: var(--accent-ink); }
+button.ghost { background: transparent; color: var(--fg); border-color: var(--line); font-weight: 500; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+
+.hdr { position: sticky; top: 0; z-index: 5; background: rgba(15, 17, 21, .94); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); padding: calc(10px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); }
+.hdr .top { display: flex; align-items: center; gap: 10px; max-width: 860px; margin: 0 auto; }
+.hdr .ttl { min-width: 0; flex: 1; }
+.hdr .title { font: 700 1.3rem/1 var(--display); text-transform: uppercase; letter-spacing: .02em; }
+.hdr .title span { color: var(--accent); }
+.hdr .status { font-size: 12px; color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdr .back { font-size: .8rem; color: var(--muted); text-decoration: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; flex: none; }
+
+.card2 { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.card2 > *, .card2 details { min-width: 0; }
+.card2 details { display: grid; gap: 10px; }
+.card2 details > * { min-width: 0; }
+.card2 h2 { margin: 0; font: 700 1.15rem/1 var(--display); text-transform: uppercase; letter-spacing: .02em; }
+.lede { color: var(--muted); font-size: .88rem; max-width: 80ch; margin: 0; }
+.ptiny { font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+.loading { color: var(--muted); padding: 24px 0; }
+.pvbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pvbar select, .pvbar input { max-width: 100%; min-width: 0; }
+.pvbar input[type="search"] { width: 11rem; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--surface); max-width: 100%; flex-wrap: wrap; }
+.seg button { background: transparent; color: var(--muted); border: 0; border-radius: 0; padding: 7px 13px; font-weight: 500; font-size: .88rem; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.seg.small button { padding: 4px 9px; font-size: .76rem; }
+
+details > summary { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary h2 { display: inline; }
+details > summary h2::after { content: " \25BE"; color: var(--muted); font-size: .8em; }
+details:not([open]) > summary h2::after { content: " \25B8"; }
+
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .86rem; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 500; color: var(--muted); font-size: .76rem; text-transform: uppercase; letter-spacing: .05em; }
+th:first-child, td:first-child { text-align: left; }
+td.who { white-space: normal; min-width: 7rem; }
+th, td { padding: 5px 6px; }
+.up { color: var(--good); } .down { color: var(--bad); }
+
+.rk { list-style: none; margin: 0; padding: 0; }
+.rk li { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.rk li.over { box-shadow: inset 0 2px 0 var(--accent); }
+.rk li.tier { grid-template-columns: minmax(0, 1fr) auto; border-bottom: 2px solid var(--accent); color: var(--accent); font: 600 .74rem/1 var(--body); letter-spacing: .05em; text-transform: uppercase; padding: 10px 0 5px; }
+.rk li.more { display: block; padding: 6px 0 10px 3.6rem; font-size: .78rem; color: var(--muted); background: var(--surface-2); }
+.rk .who { min-width: 0; }
+.rk .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.rk .who .lbl { display: block; color: var(--muted); font-size: .72rem; }
+.rk .who .inj { color: var(--bad); }
+.rk .val { text-align: right; font-weight: 600; }
+.rk .val small { display: block; font-size: .7rem; font-weight: 500; }
+.rk .rkno { width: 3.2rem; padding: 4px 5px; text-align: right; font: inherit; color: var(--fg); background: transparent; border: 1px solid transparent; border-radius: 5px; -moz-appearance: textfield; }
+.rk .rkno::-webkit-inner-spin-button { -webkit-appearance: none; }
+.rk .rkno:hover, .rk .rkno:focus { border-color: var(--line); background: var(--surface); }
+.rk .ctl { display: flex; gap: 3px; }
+.rk .ctl button { min-width: 28px; padding: 5px 6px; font: 500 .78rem/1 var(--body); color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 5px; }
+.rk .none { color: var(--muted); font-size: .86rem; }
+.zs { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; }
+.zs span b { color: var(--fg); font-weight: 600; }
+.rklink { width: 100%; font-size: .78rem; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.rkbanner { border-color: var(--accent); }
+.rkask { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--bad); background: var(--bad-bg); border-radius: 8px; font-size: .88rem; }
+.rkask .btns { display: flex; gap: 8px; margin-left: auto; }
+button.dangerbtn { background: var(--bad); border-color: var(--bad); color: #fff; }
+.paste { width: 100%; min-height: 5.5rem; padding: 8px 10px; font: .8rem/1.35 var(--body); color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.wts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: 6px 12px; }
+.wts label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: .82rem; color: var(--muted); }
+.wts input { width: 4.2rem; padding: 4px 6px; text-align: right; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; }
+.howto p { margin: 0 0 8px; color: var(--muted); font-size: .84rem; max-width: 80ch; }
+</style>
+</head>
+<body>
+<header class="hdr">
+  <div class="top">
+    <div class="ttl">
+      <div class="title">Dynasty<span>/</span>Hoops</div>
+      <span class="status" id="status">Loading Sleeper's NBA players and stats…</span>
+    </div>
+    <a class="back" href="./">Median Line</a>
+  </div>
+</header>
+<div class="wrap" id="body"><p class="loading">Loading…</p></div>
+
+<script src="hoops-model.js"></script>
+<script>
+(() => {
+  // Dynasty basketball rankings: start from our own stat-and-age model (hoops-model.js, fed by
+  // Sleeper's free NBA API), reorder it into your own list, compare with any site's dynasty list.
+  // Everything is saved in this browser only. No league is attached yet: the league isn't on
+  // Yahoo and its platform isn't known, so there's no roster data here.
+  const API = "https://api.sleeper.app/v1";
+  const M = window.HoopsModel;
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { if (v === "" || v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} }
+  };
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const dv = n => Math.round(n).toLocaleString();
+  const jget = k => { try { return JSON.parse(store.get(k) || "null"); } catch { return null; } };
+
+  async function get(path) {
+    const r = await fetch(API + path);
+    if (!r.ok) throw new Error(`Sleeper returned ${r.status} for ${path}`);
+    return r.json();
+  }
+
+  // ===================== Data =====================
+  // Sleeper's player file is 2.5 MB, so a slim copy is kept for a day. Past seasons' stats don't
+  // change and are kept a month; this season's are refreshed every 6 hours.
+  const H = 36e5;
+  async function cached(key, maxAge, load) {
+    const c = jget(key);
+    if (c && Date.now() - c.at < maxAge) return c.data;
+    try {
+      const data = await load();
+      store.set(key, JSON.stringify({ at: Date.now(), data }));
+      return data;
+    } catch (e) {
+      if (c) return c.data;     // offline or Sleeper down: an old copy beats nothing
+      throw e;
+    }
+  }
+
+  let D = null;   // { players: Map, seasons, start, at }
+  async function loadData() {
+    const st = await cached("dh.state", 6 * H, () => get("/state/nba")).catch(() => null);
+    const now = new Date(), guess = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
+    const season = Number(st?.season) || guess;
+    const players = await cached("dh.players", 24 * H, async () => M.slimPlayers(await get("/players/nba"), season));
+    const keep = new Set(Object.keys(players));
+    const statsFor = y => cached(`dh.stats.${y}`, y === season ? 6 * H : 30 * 24 * H,
+      async () => M.slimStats(await get(`/stats/nba/regular/${y}`), keep));
+    let years = [season, season - 1, season - 2];
+    let seasons = await Promise.all(years.map(async y => ({ season: y, stats: await statsFor(y).catch(() => ({})) })));
+    // Before tip-off this season has no games yet: use the last three that do, projected from this one.
+    if (teamGames(seasons[0].stats) < 3) {
+      seasons = [...seasons.slice(1), { season: season - 3, stats: await statsFor(season - 3).catch(() => ({})) }];
+    }
+    D = { players: new Map(Object.entries(players)), seasons, start: season };
+  }
+  const teamGames = stats => { const t = Object.entries(stats || {}).filter(([id]) => id.startsWith("TEAM_")).map(([, s]) => s.gp || 0); return t.length ? t.reduce((a, b) => a + b, 0) / t.length : 0; };
+
+  // ===================== Settings =====================
+  const FMTS = { cat9: "9-cat", pts: "Points" };
+  const S = {
+    fmt: FMTS[store.get("dh.fmt")] ? store.get("dh.fmt") : "cat9",
+    teams: [10, 12, 14, 16].includes(+store.get("dh.teams")) ? +store.get("dh.teams") : 12,
+    ptsW: { ...M.PTS_DEFAULT, ...(jget("dh.ptsw") || {}) }
+  };
+  const boards = new Map();
+  function board() {
+    const key = `${S.fmt}|${S.teams}|${S.fmt === "pts" ? JSON.stringify(S.ptsW) : ""}`;
+    if (!boards.has(key)) boards.set(key, M.buildBoard(D.players, D.seasons, { fmt: S.fmt, teams: S.teams, ptsW: S.ptsW, start: D.start }));
+    return boards.get(key);
+  }
+
+  // ===================== Your rankings =====================
+  // Same idea as Median Line's dynasty rankings: your order of the model board, one list per scoring
+  // format, "|" entries are tier breaks, and your #10 gets the model's #10 value.
+  const RK = { pos: "ALL", q: "", undo: [], pending: null, drag: null, msg: "", open: null, ask: null, mktDir: "all", mktMsg: "" };
+  const rkKey = fmt => `dh.ranks.${fmt}`;
+  const curKey = () => rkKey(S.fmt);
+  function loadRanks(fmt) { const r = jget(rkKey(fmt)); return r && Array.isArray(r.order) && r.order.length ? r : null; }
+  function saveRanks(fmt, order) {
+    const clean = order ? order.filter((id, i, a) => id !== "|" || (i > 0 && i < a.length - 1 && a[i - 1] !== "|")) : null;
+    store.set(rkKey(fmt), clean ? JSON.stringify({ order: clean, at: Date.now() }) : "");
+  }
+  const modelOrder = B => B.board.map(r => r.id);
+  // A saved order lined up with today's board: players who left the board fall off, new ones slot in at their model spot.
+  function mergedOrder(order, B) {
+    const have0 = new Set(B.board.map(r => r.id));
+    const out = order.filter(id => id === "|" || have0.has(id)), have = new Set(out);
+    modelOrder(B).forEach((id, k) => {
+      if (have.has(id)) return;
+      let n = 0, at = out.length;
+      for (let i = 0; i < out.length; i++) if (out[i] !== "|" && n++ === k) { at = i; break; }
+      out.splice(at, 0, id);
+    });
+    return out;
+  }
+  function rkCurrent() {
+    const saved = loadRanks(S.fmt), B = board();
+    return { saved, order: saved ? mergedOrder(saved.order, B) : modelOrder(B) };
+  }
+  const loadPrev = key => { const r = jget(key + ".prev"); return r && Array.isArray(r.order) ? r : null; };
+  const backup = key => { const raw = store.get(key); if (raw) store.set(key + ".prev", raw); };
+  function rkEdit(fn) {
+    const order = [...rkCurrent().order];
+    RK.undo.push({ key: curKey(), raw: store.get(curKey()) || "" });
+    if (RK.undo.length > 60) RK.undo.shift();
+    fn(order);
+    saveRanks(S.fmt, order);
+    RK.msg = "";
+    paint();
+  }
+  const moveItem = (order, from, to) => { const [it] = order.splice(from, 1); order.splice(to > from ? to - 1 : to, 0, it); };
+
+  // Share link: the list rides in the #fragment, which never leaves the browser.
+  async function packRanks(order) {
+    let bytes = new TextEncoder().encode(JSON.stringify({ s: "nba", f: S.fmt, o: order })), z = "j";
+    if (window.CompressionStream) {
+      bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+      z = "z";
+    }
+    let bin = ""; bytes.forEach(b => { bin += String.fromCharCode(b); });
+    return z + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  async function unpackRanks(str) {
+    let bytes = Uint8Array.from(atob(str.slice(1).replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+    if (str[0] === "z") bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    const d = JSON.parse(new TextDecoder().decode(bytes));
+    if (d.s !== "nba" || !Array.isArray(d.o) || !FMTS[d.f]) throw new Error("Not a rankings link");
+    return { fmt: d.f, order: d.o.map(String) };
+  }
+  async function readRankLink() {
+    const m = /[#&]ranks=([\w-]+)/.exec(location.hash);
+    if (!m) return;
+    try { RK.pending = await unpackRanks(m[1]); S.fmt = RK.pending.fmt; } catch { RK.pending = { bad: true }; }
+  }
+  const clearRankLink = () => { RK.pending = null; try { history.replaceState(null, "", location.pathname + location.search); } catch {} };
+
+  // ===================== Market list compare =====================
+  // No basketball site has a feed we can read, so a site's dynasty list comes in by paste. Any site
+  // works: the paste is scanned line by line for player names, in order. One snapshot per format.
+  const normName = s => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/[^a-z ]+/g, "").replace(/\s+/g, " ").trim();
+  function parseMarket(text) {
+    const keys = [...D.players].map(([id, p]) => [id, normName(p.name)]).filter(([, k]) => k.includes(" "));
+    const seen = new Set(), ids = [], miss = [];
+    for (const line of String(text || "").split(/\r?\n/)) {
+      const L = " " + normName(line.replace(/[-.'’]/g, " ").replace(/\s+/g, " ")) + " ", L2 = " " + normName(line) + " ";
+      const hits = [];
+      for (const [id, k] of keys) {
+        const i = Math.max(L2.indexOf(" " + k + " "), L.indexOf(" " + k + " "));
+        if (i >= 0) hits.push({ id, i, len: k.length });
+      }
+      // Keep the longest name at each spot ("Jalen Williams" inside "Jalen Williams Jr." is the same man).
+      hits.sort((a, b) => a.i - b.i || b.len - a.len);
+      let end = -1, got = 0;
+      for (const h of hits) { if (h.i < end) continue; end = h.i + h.len; got++; if (!seen.has(h.id)) { seen.add(h.id); ids.push(h.id); } }
+      if (!got && /^\s*\d{1,3}[.)\s]/.test(line) && /[a-z]{3}/i.test(line)) miss.push(line.trim().slice(0, 40));
+    }
+    return { ids, miss };
+  }
+  const mktKey = fmt => `dh.mkt.${fmt}`;
+  function loadMkt(fmt) { const r = jget(mktKey(fmt)); return r && Array.isArray(r.ids) && r.ids.length ? r : null; }
+  function readPaste(text, add, label) {
+    const { ids, miss } = parseMarket(text);
+    if (!ids.length) return "Couldn't find any NBA player names in that. Copy the list itself and try again.";
+    const old = add ? loadMkt(S.fmt) : null;
+    const all = old ? [...old.ids, ...ids.filter(id => !old.ids.includes(id))] : ids;
+    store.set(mktKey(S.fmt), JSON.stringify({ ids: all, at: Date.now(), label: label || old?.label || "" }));
+    return `Found ${ids.length} players.${old ? ` The snapshot now has ${all.length}.` : ""}${miss.length ? ` Couldn't place ${miss.length} line${miss.length > 1 ? "s" : ""} that looked like rows: ${miss.slice(0, 4).join(" · ")}${miss.length > 4 ? " …" : ""}` : ""}`;
+  }
+  // Ranks count only players on both lists, so a name one side lacks doesn't shift the rest.
+  function mktCompare(snap) {
+    const { order } = rkCurrent(), B = board(), on = new Set(B.board.map(r => r.id));
+    const mr = new Map(snap.ids.filter(id => on.has(id)).map((id, i) => [id, i]));
+    const both = order.filter(id => id !== "|" && mr.has(id));
+    const mk = new Map([...mr.keys()].filter(id => both.includes(id)).map((id, i) => [id, i + 1]));
+    const rows = both.map((id, i) => ({ id, you: i + 1, mkt: mk.get(id) }));
+    rows.forEach(z => { z.gap = z.mkt - z.you; });
+    const off = snap.ids.filter(id => !on.has(id)).map(id => D.players.get(id)?.name).filter(Boolean);
+    return { rows, off };
+  }
+
+  // ===================== Paint =====================
+  const byId = () => new Map(board().board.map(r => [r.id, r]));
+  const posLabel = p => (p.pos || []).join("/");
+  const ageTxt = a => a ? a.toFixed(1) : "?";
+
+  function paint() {
+    const body = $("body"), B = board(), { saved } = rkCurrent(), prev = loadPrev(curKey()), fl = FMTS[S.fmt];
+    const other = S.fmt === "cat9" ? "pts" : "cat9";
+    RK.ask = null;
+    const pend = RK.pending;
+    const banner = !pend ? "" : pend.bad
+      ? `<section class="card2 rkbanner"><p>That rankings link is broken or cut off. Ask for a fresh one.</p><div class="pvbar"><button type="button" class="ghost" data-rk="ignore">OK</button></div></section>`
+      : `<section class="card2 rkbanner"><p>This link has <b>${FMTS[pend.fmt]}</b> dynasty rankings (${pend.order.filter(i => i !== "|").length} players, ${pend.order.filter(i => i === "|").length + 1} tiers). Use them as your ${FMTS[pend.fmt]} rankings in this browser? That replaces what's here (Undo or Restore brings it back).</p>
+          <div class="pvbar"><button type="button" data-rk="import">Use these rankings</button><button type="button" class="ghost" data-rk="ignore">Ignore</button></div></section>`;
+    const curSeason = D.seasons[0].season;
+    $("status").textContent = `${B.board.length} players · ${S.fmt === "pts" ? "points" : "9-cat"} · ${S.teams} teams · stats through ${curSeason}-${String(curSeason + 1).slice(2)}${D.start !== curSeason ? "" : ` (${Math.round(B.teamGames)} games in)`}`;
+    body.innerHTML = `${banner}
+      <section class="card2"><h2>Dynasty rankings</h2>
+        <p class="lede">Start from our model's board and make it yours: drag a row, tap the arrows, or type a new number in the # box. Add tier breaks where the drop-offs are. Your #10 gets the model's #10 value. Tap a name for the numbers behind it.</p>
+        <div class="pvbar">
+          <div class="seg small" role="group" aria-label="Scoring">${Object.entries(FMTS).map(([k, l]) => `<button type="button" data-fmt="${k}" aria-pressed="${k === S.fmt}">${l}</button>`).join("")}</div>
+          <div class="seg small" role="group" aria-label="Teams">${[10, 12, 14, 16].map(k => `<button type="button" data-teams="${k}" aria-pressed="${k === S.teams}">${k} teams</button>`).join("")}</div>
+        </div>
+        <div class="pvbar"><span class="ptiny">${saved ? `Your ${fl} rankings · saved ${new Date(saved.at).toLocaleDateString()}` : `Matching the model · nothing changed yet`}</span></div>
+        <div class="pvbar">
+          <button type="button" class="ghost" data-rk="undo" ${RK.undo.some(u => u.key === curKey()) ? "" : "disabled"}>Undo</button>
+          <button type="button" class="ghost" data-rk="reset" ${saved ? "" : "disabled"}>Reset to model</button>
+          <button type="button" class="ghost" data-rk="link">Copy link</button>
+          <button type="button" class="ghost" data-rk="copy">Copy to ${FMTS[other]}${loadRanks(other) ? " (replaces)" : ""}</button>
+          ${RK.msg ? `<span class="ptiny" data-msg>${esc(RK.msg)}</span>` : ""}
+        </div>
+        <div class="rkask" role="alertdialog" aria-live="polite" hidden></div>
+        ${prev ? `<div class="pvbar"><button type="button" class="ghost" data-rk="restore">Restore previous rankings</button><span class="ptiny">what you had before your last reset or replace${prev.at ? `, last edited ${new Date(prev.at).toLocaleDateString()}` : ""}</span></div>` : ""}
+        <input type="text" class="rklink" readonly hidden aria-label="Rankings link">
+        <p class="ptiny">Saved in this browser only, one list for 9-cat and one for points. Copy link to move them to another device or share them on purpose. The model is our own math on Sleeper's stats, not a market price; the compare box below lines it up with a site's list.</p>
+      </section>
+      ${S.fmt === "pts" ? ptsSection() : ""}
+      ${mktSection()}
+      <section class="card2">
+        <div class="pvbar">
+          <div class="seg small" role="group" aria-label="Position">${[["ALL", "All"], ["G", "G"], ["F", "F"], ["C", "C"], ["U24", "Under 24"]].map(([k, l]) => `<button type="button" data-pos="${k}" aria-pressed="${k === RK.pos}">${l}</button>`).join("")}</div>
+          <input type="search" data-rk="q" placeholder="Search" value="${esc(RK.q)}" autocomplete="off" aria-label="Search players">
+        </div>
+        <ul class="rk"></ul>
+      </section>
+      ${howSection()}`;
+    paintRows();
+  }
+
+  function ptsSection() {
+    return `<section class="card2"><details class="ptswrap" ${store.get("dh.ptsopen") === "1" ? "open" : ""}><summary><h2>Points scoring</h2></summary>
+      <p class="lede">Points per stat. These start at ESPN's usual default; set them to your league's once you know it. The board and values follow right away.</p>
+      <div class="wts">${M.PTS_FIELDS.map(k => `<label>${M.PTS_LABEL[k]}<input type="number" step="0.25" inputmode="decimal" data-w="${k}" value="${S.ptsW[k]}"></label>`).join("")}</div>
+      <div class="pvbar"><button type="button" class="ghost" data-rk="ptsdefault">Back to default</button></div>
+    </details></section>`;
+  }
+
+  function mktSection() {
+    const snap = loadMkt(S.fmt), mineSaved = !!rkCurrent().saved, fl = FMTS[S.fmt];
+    let out = "";
+    if (snap) {
+      const { rows, off } = mktCompare(snap), dir = RK.mktDir, P = D.players;
+      const list = rows.filter(z => dir === "up" ? z.gap > 0 : dir === "down" ? z.gap < 0 : z.gap)
+        .sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap) || a.you - b.you).slice(0, 60);
+      const days = Math.floor((Date.now() - snap.at) / 864e5), src = snap.label ? esc(snap.label) : "Market";
+      out = `<p class="ptiny">${src} ${fl} snapshot from ${new Date(snap.at).toLocaleDateString()}${days >= 14 ? ` (${days} days old, worth a fresh paste)` : ""}: ${snap.ids.length} players, ${rows.length} on our board.${off.length ? ` Not on our board, so left out: ${esc(off.slice(0, 8).join(", "))}${off.length > 8 ? ` and ${off.length - 8} more` : ""}.` : ""}</p>
+        <div class="pvbar"><div class="seg small" role="group" aria-label="Which gaps">${[["all", "Biggest gaps"], ["up", "You're higher"], ["down", "They're higher"]].map(([k, l]) => `<button type="button" data-mktdir="${k}" aria-pressed="${k === dir}">${l}</button>`).join("")}</div></div>
+        <div class="tablewrap"><table><thead><tr><th>Player</th><th>Age</th><th>${mineSaved ? "You" : "Model"}</th><th>${src}</th><th>Gap</th></tr></thead><tbody>
+        ${list.map(z => { const p = P.get(z.id), r = byId().get(z.id); return `<tr><td class="who">${esc(p.name)}</td><td class="num">${ageTxt(r?.age)}</td><td class="num">${z.you}</td><td class="num">${z.mkt}</td><td class="num ${z.gap > 0 ? "up" : "down"}">${z.gap > 0 ? "&#9650;" : "&#9660;"}${Math.abs(z.gap)}</td></tr>`; }).join("") || `<tr><td colspan="5">No gaps here.</td></tr>`}
+        </tbody></table></div>
+        <p class="ptiny">Ranks count only players on both lists. &#9650; means you rank him higher than ${src} does; &#9660; means they're higher on him.${mineSaved ? "" : " You haven't changed your rankings yet, so this compares our model with theirs."}</p>`;
+    }
+    return `<section class="card2"><details class="mktwrap" ${store.get("dh.mktopen") === "1" || (snap && store.get("dh.mktopen") !== "0") ? "open" : ""}><summary><h2>Compare with a site's list</h2></summary>
+      <p class="lede">Paste any site's ${fl} dynasty rankings (Hashtag Basketball, FantasyPros, a Reddit post, a spreadsheet column). Select the list on the page, copy, paste here. Names are found in order, one or more per line. Use Add for further pages of the same list.</p>
+      <div class="pvbar"><input type="search" data-rk="mktlabel" placeholder="Source name (optional)" aria-label="Source name" value="${esc(snap?.label || "")}"></div>
+      <textarea class="paste" aria-label="Paste a dynasty list" placeholder="Paste a dynasty list here"></textarea>
+      <div class="pvbar"><button type="button" data-rk="mktread">Replace snapshot</button><button type="button" class="ghost" data-rk="mktadd" ${snap ? "" : "disabled"}>Add to snapshot</button><button type="button" class="ghost" data-rk="mktclear" ${snap ? "" : "disabled"}>Clear</button>${RK.mktMsg ? `<span class="ptiny">${esc(RK.mktMsg)}</span>` : ""}</div>
+      ${out}
+      <p class="ptiny">Saved in this browser only, one snapshot for 9-cat and one for points. It doesn't update by itself: paste again for fresh numbers.</p>
+    </details></section>`;
+  }
+
+  function howSection() {
+    const seasons = D.seasons.map(s => `${s.season}-${String(s.season + 1).slice(2)}`);
+    return `<section class="card2 howto"><details ${store.get("dh.howopen") === "1" ? "open" : ""} class="howwrap"><summary><h2>How the model works</h2></summary>
+      <p>Stats are Sleeper's season totals for ${seasons.join(", ")}. Each season, every player gets a per-game score: in 9-cat, z-scores against the top ${S.teams * 13} players (FG% and FT% weighted by attempts, turnovers count against); in points, your scoring above.</p>
+      <p>Those blend into one current level: newer seasons count more (1, 0.6, 0.3) and each season counts by games played, up to 60. A short sample is pulled down a bit so a hot start doesn't top the board. Games missed count against him, softened toward a typical 80%.</p>
+      <p>Then five seasons ahead: the level grows or shrinks each year by age (about +16% a year at 20, +4% at 24, flat 26-28, -5% at 30, -14% at 33), with retirement risk from 33 on. Each season's value is what he gives above a ${S.teams}-team replacement player (the #${S.teams * 13} guy), and later seasons count less (×0.8 a year). The sum, scaled so #1 = 10,000, is the value.</p>
+      <p>It's rough: no draft capital, no team context, no injury detail, and the age curve is the same for everyone. Rookies with few games lean on that curve. Treat it as a starting order to fix, not a verdict.</p>
+    </details></section>`;
+  }
+
+  function paintRows() {
+    const ul = $("body").querySelector(".rk");
+    if (!ul) return;
+    const B = board(), info = byId(), { order } = rkCurrent();
+    const mpos = new Map(B.board.map((r, i) => [r.id, i])), curve = B.board.map(r => r.value);
+    const q = normName(RK.q);
+    const isPos = (r, g) => (r.pos || []).some(p => g === "G" ? /G$/.test(p) : g === "F" ? /F$/.test(p) : p === g);
+    const show = id => { const r = info.get(id); return r && (RK.pos === "ALL" || (RK.pos === "U24" ? r.age < 24 : isPos(r, RK.pos))) && (!q || normName(r.name).includes(q)); };
+    const nPlayers = order.filter(id => id !== "|").length, tiers = order.includes("|");
+    const rows = [];
+    let n = 0, t = 1;
+    order.forEach((id, i) => {
+      if (id === "|") {
+        t++;
+        const tierRow = { tier: t, i };
+        if (rows.length && rows[rows.length - 1].tier) rows[rows.length - 1] = tierRow;
+        else if (rows.length) rows.push(tierRow);
+        return;
+      }
+      const r = n++;
+      if (show(id)) rows.push({ id, i, r, t });
+    });
+    if (rows.length && rows[rows.length - 1].tier) rows.pop();
+    const ctl = (i, extra = "") => `<span class="ctl"><button type="button" data-mv="-1" data-ix="${i}" aria-label="Move up">&#8593;</button><button type="button" data-mv="1" data-ix="${i}" aria-label="Move down">&#8595;</button>${extra}</span>`;
+    ul.innerHTML = (tiers && rows.length && !rows[0].tier && rows[0].t === 1 ? `<li class="tier"><span>Tier 1</span></li>` : "") + rows.map(z => {
+      if (z.tier) return `<li class="tier" draggable="true" data-ix="${z.i}"><span>Tier ${z.tier}</span>${ctl(z.i, `<button type="button" data-rmtb="${z.i}" aria-label="Remove this tier break">&times;</button>`)}</li>`;
+      const v = info.get(z.id), d = mpos.get(z.id) - z.r;
+      const row = `<li draggable="true" data-ix="${z.i}">
+        <input class="rkno num" type="number" inputmode="numeric" min="1" max="${nPlayers}" value="${z.r + 1}" data-ix="${z.i}" aria-label="Rank for ${esc(v.name)}">
+        <span class="who"><b data-open="${z.id}">${esc(v.name)}</b><span class="lbl">${esc(posLabel(v))} · ${esc(v.team)} · ${ageTxt(v.age)}${v.inj ? ` · <span class="inj">${esc(v.inj)}</span>` : ""}</span></span>
+        <span class="val num">${dv(curve[z.r])}${d ? `<small class="${d > 0 ? "up" : "down"}" title="Model #${mpos.get(z.id) + 1}">${d > 0 ? "&#9650;" : "&#9660;"}${Math.abs(d)}</small>` : ""}</span>
+        ${ctl(z.i, `<button type="button" data-tb="${z.i}" aria-label="Start a new tier below ${esc(v.name)}" title="New tier below">+T</button>`)}</li>`;
+      return row + (RK.open === z.id ? `<li class="more">${detail(v, B)}</li>` : "");
+    }).join("") || `<li><span class="none">No players match.</span></li>`;
+  }
+
+  // The numbers behind one player: his blended per-game line, 9-cat z-scores, and the five-season path.
+  function detail(r, B) {
+    const top = B.board[0].raw || 1, cur = D.seasons[0];
+    const st = cur.stats[r.id], gp = st?.gp || 0;
+    const pg = k => gp ? (st[k] || 0) / gp : 0;
+    const line = gp ? `${cur.season}-${String(cur.season + 1).slice(2)}: ${gp} games, ${(pg("sp") / 60).toFixed(1)} min, ${pg("pts").toFixed(1)} pts, ${pg("reb").toFixed(1)} reb, ${pg("ast").toFixed(1)} ast, ${pg("stl").toFixed(1)} stl, ${pg("blk").toFixed(1)} blk, ${pg("tpm").toFixed(1)} 3s, ${pg("to").toFixed(1)} TO, ${st.fga ? (100 * st.fgm / st.fga).toFixed(1) : "–"} FG%, ${st.fta ? (100 * (st.ftm || 0) / st.fta).toFixed(1) : "–"} FT%` : `No games yet in ${cur.season}-${String(cur.season + 1).slice(2)}.`;
+    const zs = r.z ? `<div class="zs">${M.CATS.map(c => `<span>${M.CAT_LABEL[c]} <b class="${r.z[c] >= 0.5 ? "up" : r.z[c] <= -0.5 ? "down" : ""}">${r.z[c] >= 0 ? "+" : ""}${r.z[c].toFixed(1)}</b></span>`).join("")}</div>` : "";
+    const path = r.path.map((v, t) => `${D.start + t}-${String(D.start + t + 1).slice(2)} ${dv(10000 * v / top)}`).join(" · ");
+    return `${esc(line)}${zs}<div class="zs"><span>Value by season (before discount): ${path}</span></div>${r.exp != null ? `<div>${r.exp ? `Year ${r.exp + 1} in the league` : "Rookie"}.</div>` : ""}`;
+  }
+
+  // ===================== Actions =====================
+  function askFirst(action, text, yes) {
+    const bar = $("body").querySelector(".rkask");
+    if (!bar) return;
+    RK.ask = { action, at: Date.now() };
+    bar.hidden = false;
+    bar.innerHTML = `<span>${esc(text)}</span><span class="btns"><button type="button" class="ghost" data-rkno>Cancel</button><button type="button" class="dangerbtn" data-rkyes>${esc(yes)}</button></span>`;
+    bar.scrollIntoView({ block: "nearest" });
+  }
+  const closeAsk = () => { RK.ask = null; const bar = $("body").querySelector(".rkask"); if (bar) { bar.hidden = true; bar.innerHTML = ""; } };
+
+  function rkDo(action) {
+    if (action === "undo") {
+      const k = RK.undo.map(u => u.key).lastIndexOf(curKey());
+      if (k < 0) return;
+      const [u] = RK.undo.splice(k, 1);
+      store.set(u.key, u.raw); RK.msg = "Undone."; paint();
+    } else if (action === "reset") {
+      RK.undo.push({ key: curKey(), raw: store.get(curKey()) || "" });
+      backup(curKey());
+      saveRanks(S.fmt, null); RK.msg = "Back to the model."; paint();
+    } else if (action === "mktclear") {
+      store.set(mktKey(S.fmt), ""); RK.mktMsg = "Snapshot cleared."; paint();
+    } else if (action === "copy") {
+      const to = S.fmt === "cat9" ? "pts" : "cat9", from = FMTS[S.fmt], order = rkCurrent().order, key = rkKey(to);
+      RK.undo.push({ key, raw: store.get(key) || "" });
+      backup(key);
+      saveRanks(to, order);
+      S.fmt = to; store.set("dh.fmt", to);
+      RK.msg = `Copied from ${from}. Now editing ${FMTS[to]}.`;
+      paint();
+    }
+  }
+
+  function wire() {
+    const b = $("body");
+    const visible = () => [...b.querySelectorAll(".rk li[data-ix]")].map(li => +li.dataset.ix);
+    b.addEventListener("click", async e => {
+      const open = e.target.closest("[data-open]");
+      if (open) { RK.open = RK.open === open.dataset.open ? null : open.dataset.open; paintRows(); return; }
+      const t = e.target.closest("button");
+      if (!t) return;
+      if ("rkno" in t.dataset) { closeAsk(); return; }
+      if ("rkyes" in t.dataset) {
+        if (!RK.ask || Date.now() - RK.ask.at < 700) return;
+        const a = RK.ask.action; RK.ask = null;
+        rkDo(a);
+        return;
+      }
+      if (t.dataset.fmt) { S.fmt = t.dataset.fmt; store.set("dh.fmt", S.fmt); RK.msg = ""; RK.mktMsg = ""; paint(); return; }
+      if (t.dataset.teams) { S.teams = +t.dataset.teams; store.set("dh.teams", S.teams); paint(); return; }
+      if (t.dataset.mktdir) { RK.mktDir = t.dataset.mktdir; paint(); return; }
+      if (t.dataset.pos) { RK.pos = t.dataset.pos; t.parentElement.querySelectorAll("button").forEach(z => z.setAttribute("aria-pressed", z === t)); paintRows(); return; }
+      if (t.dataset.mv) {
+        const ix = +t.dataset.ix, vis = visible(), k = vis.indexOf(ix), dir = +t.dataset.mv, nb = vis[k + dir];
+        if (nb == null) return;
+        rkEdit(o => moveItem(o, ix, dir < 0 ? nb : nb + 1));
+        return;
+      }
+      if (t.dataset.tb) { rkEdit(o => o.splice(+t.dataset.tb + 1, 0, "|")); return; }
+      if (t.dataset.rmtb) { rkEdit(o => o.splice(+t.dataset.rmtb, 1)); return; }
+      switch (t.dataset.rk) {
+        case "undo":
+          if (RK.undo.some(u => u.key === curKey())) askFirst("undo", "Undo your last change to these rankings?", "Yes, undo");
+          break;
+        case "reset":
+          askFirst("reset", `Are you sure? This resets your ${FMTS[S.fmt]} rankings to the model. You can restore them afterward.`, "Yes, reset");
+          break;
+        case "copy": {
+          const to = S.fmt === "cat9" ? "pts" : "cat9";
+          if (loadRanks(to)) askFirst("copy", `Are you sure? This replaces your ${FMTS[to]} rankings with these. You can restore the old ones afterward.`, "Yes, replace");
+          else rkDo("copy");
+          break;
+        }
+        case "restore": {
+          const key = curKey(), prev = store.get(key + ".prev");
+          if (!prev) return;
+          const cur = store.get(key) || "";
+          RK.undo.push({ key, raw: cur });
+          store.set(key, prev); store.set(key + ".prev", cur);   // swap, so Restore can be reversed too
+          RK.msg = "Restored."; paint();
+          break;
+        }
+        case "link": {
+          const link = `${location.origin}${location.pathname}#ranks=${await packRanks(rkCurrent().order)}`;
+          const box = b.querySelector(".rklink");
+          box.hidden = false; box.value = link; box.select();
+          let ok = false;
+          try { await navigator.clipboard.writeText(link); ok = true; } catch {}
+          RK.msg = ok ? "Link copied." : "Copy the link below.";
+          const span = t.parentElement.querySelector("[data-msg]") || t.parentElement.appendChild(Object.assign(document.createElement("span"), { className: "ptiny" }));
+          span.dataset.msg = ""; span.textContent = RK.msg;
+          break;
+        }
+        case "import": {
+          const p = RK.pending;
+          S.fmt = p.fmt; store.set("dh.fmt", S.fmt);
+          RK.undo.push({ key: curKey(), raw: store.get(curKey()) || "" });
+          backup(curKey());
+          saveRanks(S.fmt, mergedOrder(p.order, board()));
+          clearRankLink(); RK.msg = "Rankings loaded."; paint();
+          break;
+        }
+        case "ignore": clearRankLink(); paint(); break;
+        case "ptsdefault": S.ptsW = { ...M.PTS_DEFAULT }; store.set("dh.ptsw", ""); paint(); break;
+        case "mktread":
+        case "mktadd": {
+          const text = b.querySelector(".paste")?.value || "", label = b.querySelector('[data-rk="mktlabel"]')?.value.trim();
+          RK.mktMsg = text.trim() ? readPaste(text, t.dataset.rk === "mktadd", label) : "Paste a list into the box first.";
+          paint();
+          break;
+        }
+        case "mktclear":
+          askFirst("mktclear", `Clear the saved ${FMTS[S.fmt]} snapshot? You'd need to paste it again.`, "Yes, clear");
+          break;
+      }
+    });
+    b.addEventListener("toggle", e => {
+      const c = e.target.classList;
+      if (c?.contains("mktwrap")) store.set("dh.mktopen", e.target.open ? "1" : "0");
+      if (c?.contains("ptswrap")) store.set("dh.ptsopen", e.target.open ? "1" : "0");
+      if (c?.contains("howwrap")) store.set("dh.howopen", e.target.open ? "1" : "0");
+    }, true);
+    b.addEventListener("input", e => { if (e.target.dataset.rk === "q") { RK.q = e.target.value; paintRows(); } });
+    b.addEventListener("change", e => {
+      if (e.target.dataset.w) {
+        const v = parseFloat(e.target.value);
+        S.ptsW[e.target.dataset.w] = isFinite(v) ? v : 0;
+        store.set("dh.ptsw", JSON.stringify(S.ptsW));
+        paint();
+        return;
+      }
+      if (!e.target.classList.contains("rkno")) return;
+      const ix = +e.target.dataset.ix, want = Math.max(1, Math.round(+e.target.value || 1));
+      rkEdit(o => {
+        const [it] = o.splice(ix, 1);
+        let n = 0, at = o.length;
+        for (let i = 0; i < o.length; i++) if (o[i] !== "|" && ++n === want) { at = i; break; }
+        o.splice(at, 0, it);
+      });
+    });
+    b.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("rkno")) e.target.blur(); });
+    b.addEventListener("dragstart", e => { const li = e.target.closest?.("li[data-ix]"); if (!li) return; RK.drag = +li.dataset.ix; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", li.dataset.ix); });
+    b.addEventListener("dragover", e => {
+      const li = e.target.closest?.(".rk li[data-ix]");
+      if (!li || RK.drag == null) return;
+      e.preventDefault();
+      b.querySelectorAll(".rk li.over").forEach(z => z !== li && z.classList.remove("over"));
+      li.classList.add("over");
+    });
+    b.addEventListener("dragleave", e => e.target.closest?.("li")?.classList.remove("over"));
+    b.addEventListener("drop", e => {
+      const li = e.target.closest?.(".rk li[data-ix]");
+      if (!li || RK.drag == null) return;
+      e.preventDefault();
+      const from = RK.drag, to = +li.dataset.ix;
+      RK.drag = null;
+      if (from !== to) rkEdit(o => moveItem(o, from, to));
+    });
+    b.addEventListener("dragend", () => { RK.drag = null; b.querySelectorAll(".rk li.over").forEach(z => z.classList.remove("over")); });
+  }
+
+  (async () => {
+    wire();
+    await readRankLink();
+    try { await loadData(); }
+    catch (e) { $("status").textContent = "Couldn't reach Sleeper."; $("body").innerHTML = `<p class="loading">Couldn't load Sleeper's NBA data (${esc(e.message)}). Try again in a minute.</p>`; return; }
+    paint();
+  })();
+})();
+</script>
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});</script>
+</body>
+</html>
