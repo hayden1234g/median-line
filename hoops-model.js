@@ -14,15 +14,28 @@
   const PTS_LABEL = { pts: "Point", tpm: "3PM", fgm: "FGM", fga: "FGA", ftm: "FTM", fta: "FTA", reb: "Rebound", ast: "Assist", stl: "Steal", blk: "Block", to: "Turnover", dd: "Double-double", td: "Triple-double" };
   const PTS_DEFAULT = { pts: 1, tpm: 1, fgm: 2, fga: -1, ftm: 1, fta: -1, reb: 1, ast: 2, stl: 4, blk: 4, to: -2, dd: 0, td: 0 };
 
-  const RECENCY = [1, 0.6, 0.3];   // this season, last season, two ago (before games played)
-  const YEARS = 5, DISCOUNT = 0.8; // seasons projected and the weight each later one loses
-  // Yearly change in a player's level (his score above the deep-bench floor) by age that season.
-  // Rough: young players grow, late 20s hold, 30s fall off faster each year.
-  const GROW = { 19: 1.18, 20: 1.16, 21: 1.13, 22: 1.10, 23: 1.07, 24: 1.04, 25: 1.02, 26: 1.0, 27: 1.0, 28: 0.99, 29: 0.97, 30: 0.95, 31: 0.92, 32: 0.89, 33: 0.86, 34: 0.84 };
-  const grow = age => age <= 19 ? GROW[19] : age >= 34 ? GROW[34] : GROW[Math.floor(age)];
-  // Chance he's still playing the season he turns this age (rough; retirement risk climbs fast past 34).
-  const STAY = { 33: 0.95, 34: 0.9, 35: 0.85, 36: 0.78, 37: 0.7, 38: 0.6 };
-  const stay = age => age < 33 ? 1 : age >= 38 ? STAY[38] : STAY[Math.floor(age)];
+  // Every tunable number in one place. backtest/hoops-backtest.js tests settings against past
+  // seasons and prints the set that predicted best; FITTED holds that set, GUESS the hand-picked first try.
+  const GUESS = {
+    recency: [1, 0.6, 0.3],   // this season, last season, two ago (before games played)
+    fullGames: 60,            // a season counts fully once he's played this many games
+    shrink: 0.4,              // few games: level x min(1, shrink + seasons' worth of games)
+    availW: 0.5, availTypical: 0.8,   // availability: this much his own games share, the rest a typical 80%
+    // Yearly change in level by age that season: grows by `up` per year below `peak`, then falls by
+    // `down` per year past it plus `accel` x years squared.
+    peak: 26.5, up: 0.025, down: 0.0058, accel: 0.0024,
+    stayK: 0.035,             // retirement risk past 32: chance gone = stayK x (age - 32)^1.5
+    years: 5, discount: 0.8   // seasons projected and the weight each later one keeps (a preference, not fitted)
+  };
+  // From `node backtest/hoops-backtest.js` (fit on projections made after 2016-17 through 2020-21,
+  // checked on 2021-22 through 2023-24). Rerun it after changing the model and paste its FITTED line here.
+  const FITTED = {"cat9":{"recency":[1,0.315,0.062],"fullGames":53.8,"shrink":0.45,"availW":0.175,"availTypical":0.6062,"peak":25.8,"up":0.061,"down":0.0178,"accel":0,"stayK":0,"years":5,"discount":0.8},"pts":{"recency":[1,0.255,0.013],"fullGames":49.15,"shrink":0.55,"availW":0.4625,"availTypical":0.625,"peak":25.275,"up":0.055,"down":0.0193,"accel":0,"stayK":0,"years":5,"discount":0.8}};
+  const paramsFor = fmt => ({ ...GUESS, ...((FITTED && FITTED[fmt]) || {}) });
+  const growOf = P => age => {
+    const a = Math.max(19, Math.min(age, 36));
+    return a < P.peak ? 1 + P.up * (P.peak - a) : Math.max(0.5, 1 - P.down * (a - P.peak) - P.accel * (a - P.peak) ** 2);
+  };
+  const stayOf = P => age => age <= 32 ? 1 : Math.max(0.2, 1 - P.stayK * (age - 32) ** 1.5);
 
   const mean = a => a.reduce((s, x) => s + x, 0) / (a.length || 1);
   const sd = a => { const m = mean(a); return Math.sqrt(mean(a.map(x => (x - m) ** 2))) || 1; };
@@ -79,23 +92,47 @@
   // seasons: [{ season, stats }] newest first, newest = the one being played now.
   // opts: { fmt: "cat9" | "pts", teams, ptsW, start }. start is the first season projected; it's the
   // newest season with stats unless that one hasn't tipped off (then the page passes the new one).
-  function buildBoard(players, seasons, opts = {}) {
-    const fmt = opts.fmt === "pts" ? "pts" : "cat9";
-    const teams = opts.teams || 12, w = { ...PTS_DEFAULT, ...(opts.ptsW || {}) };
-    const replRank = teams * 13, floorRank = teams * 25, pool = teams * 13;
-    const cur = opts.start || seasons[0].season;
-    // Games so far this season, from the feed's team rows (else the busiest player's count).
-    const curLines = perGame(seasons[0].stats);
-    const teamRows = Object.entries(seasons[0].stats || {}).filter(([id, s]) => /^TEAM_/.test(id) && s.gp).map(([, s]) => s.gp);
-    const teamGames = Math.max(1, teamRows.length ? mean(teamRows) : Math.max(0, ...[...curLines.values()].map(l => l.gp)));
+  // Games each team played in a season: the feed's team rows while it's being played; for a
+  // finished one the most any player played, capped at 82 (team rows are off in some old seasons,
+  // and 2019-20 and 2020-21 were short).
+  function seasonGames(stats, current) {
+    const team = Object.entries(stats || {}).filter(([id, s]) => /^TEAM_/.test(id) && s.gp).map(([, s]) => s.gp);
+    const tm = team.length ? mean(team) : 0;
+    if (current && tm) return tm;
+    const most = Math.max(0, ...Object.entries(stats || {}).filter(([id]) => /^\d+$/.test(id)).map(([, s]) => s.gp || 0));
+    return Math.max(1, Math.min(82, Math.max(tm, most)));
+  }
 
-    const per = seasons.map((s, k) => {
-      const lines = k === 0 ? curLines : perGame(s.stats);
-      const sc = fmt === "pts" ? ptsScores(lines, w) : catScores(lines, pool);
-      const sorted = [...sc.values()].map(v => v.s).sort((a, b) => b - a);
-      const at = r => sorted[Math.min(r, sorted.length - 1)] ?? 0;
-      return { lines, sc, repl: at(replRank), floor: at(floorRank), games: k === 0 ? teamGames : 82 };
-    });
+  // One season scored: per-game score for everyone, plus the replacement and deep-bench lines.
+  const scored = new WeakMap();   // stats object -> settings -> result; the backtest calls this a lot
+  function scoreSeason(stats, opts = {}, current = false) {
+    const memo = stats && typeof stats === "object" ? (scored.get(stats) || scored.set(stats, new Map()).get(stats)) : null;
+    const mk = `${opts.fmt}|${opts.teams}|${opts.fmt === "pts" ? JSON.stringify(opts.ptsW || {}) : ""}|${current}`;
+    if (memo?.has(mk)) return memo.get(mk);
+    const r = scoreSeasonRaw(stats, opts, current);
+    memo?.set(mk, r);
+    return r;
+  }
+  function scoreSeasonRaw(stats, opts, current) {
+    const fmt = opts.fmt === "pts" ? "pts" : "cat9", teams = opts.teams || 12, w = { ...PTS_DEFAULT, ...(opts.ptsW || {}) };
+    const lines = perGame(stats);
+    const sc = fmt === "pts" ? ptsScores(lines, w) : catScores(lines, teams * 13);
+    const sorted = [...sc.values()].map(v => v.s).sort((a, b) => b - a);
+    const at = r => sorted[Math.min(r, sorted.length - 1)] ?? 0;
+    return { lines, sc, repl: at(teams * 13), floor: at(teams * 25), games: seasonGames(stats, current) };
+  }
+  // What a season was actually worth to each player: score above replacement x share of games played.
+  function seasonValues(stats, opts = {}) {
+    const S = scoreSeason(stats, opts);
+    return new Map([...S.sc].map(([id, v]) => [id, Math.max(0, v.s - S.repl) * Math.min(1, S.lines.get(id).gp / S.games)]));
+  }
+
+  function buildBoard(players, seasons, opts = {}) {
+    const fmt = opts.fmt === "pts" ? "pts" : "cat9", teams = opts.teams || 12;
+    const P = { ...paramsFor(fmt), ...(opts.params || {}) }, grow = growOf(P), stay = stayOf(P), RECENCY = P.recency;
+    const cur = opts.start || seasons[0].season;
+    const per = seasons.map((s, k) => scoreSeason(s.stats, opts, k === 0 && cur === s.season));
+    const teamGames = per[0].games;
     // One scale for every season: points are already one unit; z-scores are each season's own,
     // so a season's numbers are read as distance above its own floor.
     const out = [];
@@ -104,7 +141,7 @@
       per.forEach((S, k) => {
         const l = S.lines.get(id), v = S.sc.get(id);
         if (!l || !v) return;
-        const wt = RECENCY[k] * Math.min(l.gp, 60) / 60;
+        const wt = RECENCY[k] * Math.min(l.gp, P.fullGames) / P.fullGames;
         lvl += wt * (v.s - S.floor); wsum += wt;
         const a = Math.min(1, l.gp / S.games);
         avail += RECENCY[k] * a; aw += RECENCY[k];
@@ -113,20 +150,20 @@
       if (!wsum) continue;
       // Few games: pull toward the floor a little so a hot 6-game start doesn't top the board.
       const n = wsum / RECENCY[0];
-      lvl = (lvl / wsum) * Math.min(1, 0.4 + n);
+      lvl = (lvl / wsum) * Math.min(1, P.shrink + n);
       const repl = per[0].repl - per[0].floor;
       // Availability: games played share, nudged toward a typical 80% so one lost season isn't fatal.
-      const av = 0.5 * (avail / aw) + 0.5 * 0.8;
+      const av = P.availW * (avail / aw) + (1 - P.availW) * P.availTypical;
       // Above replacement is what counts; a sliver of "above the deep-bench floor" keeps the
       // stash-level tail in a sensible order instead of a pile of zeros.
       let L = Math.max(lvl, 0), dyn = 0, deep = 0, now = 0, still = 1;
       const path = [];
-      for (let t = 0; t < YEARS; t++) {
+      for (let t = 0; t < P.years; t++) {
         if (t > 0) { L *= grow(ageOn(p, cur + t - 1)); still *= stay(ageOn(p, cur + t)); }
         const v = Math.max(0, L - repl) * av * still;
         path.push(v);
-        dyn += v * DISCOUNT ** t;
-        deep += L * av * still * DISCOUNT ** t;
+        dyn += v * P.discount ** t;
+        deep += L * av * still * P.discount ** t;
         if (!t) now = v;
       }
       if (zw) for (const c of CATS) z[c] /= zw;
@@ -160,6 +197,6 @@
     return out;
   }
 
-  const api = { buildBoard, slimPlayers, slimStats, CATS, CAT_LABEL, PTS_FIELDS, PTS_LABEL, PTS_DEFAULT, ageOn, YEARS, DISCOUNT, GROW };
+  const api = { buildBoard, scoreSeason, seasonValues, slimPlayers, slimStats, CATS, CAT_LABEL, PTS_FIELDS, PTS_LABEL, PTS_DEFAULT, ageOn, paramsFor, GUESS, FITTED, growOf, stayOf };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.HoopsModel = api;
 })(this);

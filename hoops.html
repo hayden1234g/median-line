@@ -387,11 +387,14 @@ button.dangerbtn { background: var(--bad); border-color: var(--bad); color: #fff
 
   function howSection() {
     const seasons = D.seasons.map(s => `${s.season}-${String(s.season + 1).slice(2)}`);
+    const P = M.paramsFor(S.fmt), g = M.growOf(P);
+    const f2 = x => (+x).toFixed(2).replace(/0$/, ""), pct = x => `${Math.round(x * 100)}%`, signPct = x => { const n = Math.round(x * 100); return `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}%`; };
     return `<section class="card2 howto"><details ${store.get("dh.howopen") === "1" ? "open" : ""} class="howwrap"><summary><h2>How the model works</h2></summary>
       <p>Stats are Sleeper's season totals for ${seasons.join(", ")}. Each season, every player gets a per-game score: in 9-cat, z-scores against the top ${S.teams * 13} players (FG% and FT% weighted by attempts, turnovers count against); in points, your scoring above.</p>
-      <p>Those blend into one current level: newer seasons count more (1, 0.6, 0.3) and each season counts by games played, up to 60. A short sample is pulled down a bit so a hot start doesn't top the board. Games missed count against him, softened toward a typical 80%.</p>
-      <p>Then five seasons ahead: the level grows or shrinks each year by age (about +16% a year at 20, +4% at 24, flat 26-28, -5% at 30, -14% at 33), with retirement risk from 33 on. Each season's value is what he gives above a ${S.teams}-team replacement player (the #${S.teams * 13} guy), and later seasons count less (×0.8 a year). The sum, scaled so #1 = 10,000, is the value.</p>
-      <p>It's rough: no draft capital, no team context, no injury detail, and the age curve is the same for everyone. Rookies with few games lean on that curve. Treat it as a starting order to fix, not a verdict.</p>
+      <p>Those blend into one current level: this season counts 1, last season ${f2(P.recency[1])}, two ago ${f2(P.recency[2])}, and each season counts by games played, fully from ${Math.round(P.fullGames)} games. A short sample is pulled down a bit so a hot start doesn't top the board. For games missed, his own record counts ${pct(P.availW)} and a typical ${pct(P.availTypical)} of games counts the rest.</p>
+      <p>Then ${P.years} seasons ahead: the level changes each year by age (${[20, 22, 24, 26, 28, 30, 32, 34].map(a => `${signPct(g(a) - 1)} at ${a}`).join(", ")})${P.stayK ? ", with retirement risk from 33 on" : ""}. Each season's value is what he gives above a ${S.teams}-team replacement player (the #${S.teams * 13} guy), and later seasons count less (×${f2(P.discount)} a year). The sum, scaled so #1 = 10,000, is the value.</p>
+      <p>Those numbers aren't guesses: a backtest stood at the end of each season from 2016-17 to 2023-24, built the board as it would have looked then, and checked it against what players actually did the next three seasons. The settings that predicted best on the older seasons were then checked on the newest ones they never saw. ${S.fmt === "pts" ? "Points" : "9-cat"} has its own fitted set.</p>
+      <p>It's still rough: no draft capital, no team context, no injury detail, and the age curve is the same for everyone. The backtest only saw full seasons, so mid-season numbers for rookies with 20-odd games lean on that curve more than it ever checked. Treat it as a starting order to fix, not a verdict.</p>
     </details></section>`;
   }
 
