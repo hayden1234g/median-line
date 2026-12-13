@@ -1510,10 +1510,27 @@ footer a { color: inherit; }
       if (firstH !== null) { const c = firstH ? cond.hW : cond.hL; c[0]++; c[1] += made; }
       if (firstM !== null) { const c = firstM ? cond.mW : cond.mL; c[0]++; c[1] += made; }
     }
+    // Seeds now (current standings) and if projections hold (every team scores exactly its projection
+    // in every remaining week, median games decided the same way). Ties go to points for, as in the sims.
+    const seedOrder = (w, pf) => {
+      const o = [...Array(n).keys()].sort((a, b) => w[b] - w[a] || pf[b] - pf[a]);
+      if (x.pfSpot) applyPfSpot(o, pt, i => pf[i]);
+      const at = new Array(n); o.forEach((i, r) => { at[i] = r + 1; }); return at;
+    };
+    const nowSeed = seedOrder(baseW, basePF);
+    const pW = Float64Array.from(baseW), pPF = Float64Array.from(basePF);
+    for (const wk of weeks) {
+      for (let i = 0; i < n; i++) { pPF[i] += wk.mean[i]; const o = wk.opp[i]; if (o >= 0) pW[i] += wk.mean[i] > wk.mean[o] ? 1 : wk.mean[i] === wk.mean[o] ? 0.5 : 0; }
+      if (x.medianGames) {
+        const srt = Array.from(wk.mean).sort((a, b) => b - a), cut = (srt[Math.floor(n / 2) - 1] + srt[Math.floor(n / 2)]) / 2;
+        for (let i = 0; i < n; i++) if (wk.mean[i] > cut) pW[i] += 1;
+      }
+    }
+    const projSeed = seedOrder(pW, pPF);
     const rate = c => c[0] ? c[1] / c[0] : null;
     return {
       pt, byes, lotto, firstWeek: weeks[0]?.week ?? null, regLeft: weeks.length,
-      team: rids.map((rid, i) => ({ rid, playoff: playoff[i] / S, bye: bye[i] / S, seed: seed[i] / S, last: lastPl[i] / S, maxPf: baseMax[i], lotA: lotA[i] / S, lotB: lotB[i] / S })),
+      team: rids.map((rid, i) => ({ rid, playoff: playoff[i] / S, bye: bye[i] / S, seed: seed[i] / S, nowSeed: nowSeed[i], projSeed: projSeed[i], last: lastPl[i] / S, maxPf: baseMax[i], lotA: lotA[i] / S, lotB: lotB[i] / S })),
       me, swing: { winH: rate(cond.hW), loseH: rate(cond.hL), winM: rate(cond.mW), loseM: rate(cond.mL) },
       need: needsFrom(weeks[0], { gW, gWm, took, tookLost, misses, basePF, rids, me, S, resultMatters: flipSims ? flips / flipSims : null }),
       corr: !!corrOk, swaps: corrOk ? lo.teams.filter(t => t.best?.swaps?.length).map(t => ({ rid: t.rid, swaps: t.best.swaps })) : []
@@ -1885,6 +1902,7 @@ footer a { color: inherit; }
         ${tank ? `<div><span class="k">Worst record</span><b class="num">${pc(mine.last)}</b><span class="s">chance you finish last</span></div>` : ""}
         <div><span class="k">Playoffs</span><b class="num">${o.pt ? pc(mine.playoff) : "–"}</b><span class="s">${!o.pt ? "no playoffs set" : x.pfSpot && o.pt > 1 ? `top ${o.pt - 1} by record + most points of the rest` : `top ${o.pt} of ${x.teams}`}</span></div>
         ${o.byes ? `<div><span class="k">First-round bye</span><b class="num">${pc(mine.bye)}</b><span class="s">top ${o.byes}</span></div>` : ""}
+        <div><span class="k">Seed now</span><b class="num">${ord(mine.nowSeed)}</b><span class="s">${o.regLeft ? `${ord(mine.projSeed)} if projections hold` : "final regular season"}</span></div>
         <div><span class="k">Avg. finish</span><b class="num">${mine.seed.toFixed(1)}</b><span class="s">regular-season seed</span></div>
         <div><span class="k">ROS strength</span><b class="num">${ord(myRank)}</b><span class="s">${f1(m.teams.find(t => t.rid === x.myRosterId).ppw)} pts/wk</span></div>
         ${myDyn ? `<div><span class="k">${d.custom ? "Your dynasty value" : "Dynasty value"}</span><b class="num">${ord(d.rank(x.myRosterId))}</b><span class="s">${dv(myDyn.total)}${myDyn.picks ? ` incl. ${dv(myDyn.picks)} in picks` : ""}</span></div>` : ""}
@@ -1897,10 +1915,10 @@ footer a { color: inherit; }
       ${o.pt && !tank && o.need ? needBox(x, o) : ""}
       ${!x.settings.playoff_week_start ? `<p class="ptiny">No playoff start week is set in Sleeper, so this assumes the regular season ends after week 14.</p>` : ""}
       <div class="tablewrap"><table class="rank">
-        <thead><tr><th>#</th><th>Team</th><th>Record</th><th>Proj/wk</th><th>Playoffs</th>${o.byes ? "<th>Bye</th>" : ""}</tr></thead>
+        <thead><tr><th>#</th><th>Team</th><th>Record</th><th title="Seed by today's standings, then (→) if every team scores its projection the rest of the way">Seed</th><th>Proj/wk</th><th>Playoffs</th>${o.byes ? "<th>Bye</th>" : ""}</tr></thead>
         <tbody>${rows.map((z, i) => `<tr class="${z.t.rid === x.myRosterId ? "me" : ""}">
           <td class="num">${i + 1}</td><td title="${esc(x.nameOf(z.t.rid))}">${esc(x.nameOf(z.t.rid))}</td>
-          <td class="num">${rec(z.rec)}</td><td class="num">${f1(z.t.ppw)}</td><td class="num">${o.pt ? pc(z.od.playoff) : "–"}</td>${o.byes ? `<td class="num">${pc(z.od.bye)}</td>` : ""}
+          <td class="num">${rec(z.rec)}</td><td class="num${o.pt && z.od.nowSeed <= o.pt ? "" : " ptiny"}">${z.od.nowSeed}${o.regLeft && z.od.projSeed !== z.od.nowSeed ? ` <span class="ptiny">→${z.od.projSeed}</span>` : ""}</td><td class="num">${f1(z.t.ppw)}</td><td class="num">${o.pt ? pc(z.od.playoff) : "–"}</td>${o.byes ? `<td class="num">${pc(z.od.bye)}</td>` : ""}
         </tr>`).join("")}</tbody></table></div>
       ${o.lotto ? lottoSection(x, o) : ""}
       <details class="weeks"><summary>Your roster, ${d ? "rest of season and dynasty value" : "rest of season"}</summary><div class="tablewrap"><table class="roster">
