@@ -216,6 +216,13 @@ button:disabled { opacity: .55; cursor: progress; }
 .need .ok { color: var(--good); } .need .bad { color: var(--bad); }
 table.rank td:nth-child(2), table.rank th:nth-child(2), table.roster td:first-child { text-align: left; max-width: 13rem; overflow: hidden; text-overflow: ellipsis; }
 table.rank tr.me td { font-weight: 600; background: var(--surface-2); }
+/* PHS FFL consolation race: team first, then totals and odds, narrow enough for a 375px phone */
+table.cons td, table.cons th { padding-left: 3px; padding-right: 3px; }
+table.cons th { letter-spacing: 0; }
+table.cons td:first-child, table.cons th:first-child { text-align: left; max-width: 7.5rem; overflow: hidden; text-overflow: ellipsis; }
+table.cons td:nth-child(2), table.cons th:nth-child(2) { text-align: right; }
+table.cons-l td, table.cons-l th { padding-left: 4px; padding-right: 4px; }
+table.cons-l td:nth-child(2) { max-width: 7rem; }
 tr.cutline td { border-top: 2px solid var(--accent); }
 .idpRows table th:nth-child(2) { text-align: left; }
 tr.cutnote td { color: var(--accent); font-size: .72rem; text-align: left; padding: 6px 6px 2px; border: 0; }
@@ -577,6 +584,7 @@ footer a { color: inherit; }
   </footer>
 </div>
 
+<script src="consol.js"></script>
 <script>
 (() => {
   const API = "https://api.sleeper.app/v1";
@@ -1414,6 +1422,46 @@ footer a { color: inherit; }
     return { weeks, pi, lineup, seasonPts, fas, allFas, repl, overRepl, teams };
   }
 
+  // ---------- PHS FFL consolation (weeks 1-2 of the playoffs, then the week-3 games) ----------
+  // The odds math lives in consol.js (shared with phs.html). Here: which 6 teams, and each one's score
+  // (finished weeks), live projection (this week) or rest-of-season projection (later weeks).
+  async function consolFetch(x) {
+    const s = x.settings.playoff_week_start || 15, cw = x.curWeek;
+    if (!x.pfSpot || !cw || cw < s || cw > s + 2) return null;
+    const wks = [s, s + 1, s + 2].filter(w => w <= cw);
+    const [bracket, ...ms] = await Promise.all([get(`/league/${x.lg.league_id}/winners_bracket`).catch(() => []),
+      ...wks.map(w => get(`/league/${x.lg.league_id}/matchups/${w}`).catch(() => []))]);
+    return { s, bracket: bracket || [], pts: new Map(wks.map((w, i) => [w, new Map((ms[i] || []).map(m => [m.roster_id, m.points || 0]))])) };
+  }
+  function consolBuild(x, model, raw) {
+    const inPo = new Set();
+    for (const g of raw.bracket) for (const t of [g.t1, g.t2]) if (typeof t === "number") inPo.add(t);
+    if (!inPo.size) {   // bracket not out yet: the regular-season standings decide
+      const pt = Math.min(x.settings.playoff_teams || 0, x.rosters.length);
+      const w = r => (r.settings?.wins || 0) + (r.settings?.ties || 0) / 2, f = r => (r.settings?.fpts || 0) + (r.settings?.fpts_decimal || 0) / 100;
+      const o = [...x.rosters].sort((a, b) => w(b) - w(a) || f(b) - f(a));
+      applyPfSpot(o, pt, f);
+      o.slice(0, pt).forEach(r => inPo.add(r.roster_id));
+    }
+    const rs = x.rosters.filter(r => !inPo.has(r.roster_id));
+    if (rs.length !== 6) return { error: `This card expects 6 teams outside the playoffs; Sleeper shows ${rs.length}.` };
+    const live = new Map((x.liveWeek?.outlook?.teams || []).map(t => [t.rid, t]));
+    const romWeek = new Map(model.weeks.map((w, i) => [w, i]));
+    const teams = rs.map(r => {
+      const mt = model.teams.find(t => t.rid === r.roster_id), g = Math.max(1, (r.settings?.wins || 0) + (r.settings?.losses || 0) + (r.settings?.ties || 0));
+      const ppg = ((r.settings?.fpts || 0) + (r.settings?.fpts_decimal || 0) / 100) / g;
+      const wk = [raw.s, raw.s + 1, raw.s + 2].map(w => {
+        const now = raw.pts.get(w)?.get(r.roster_id) ?? 0;
+        if (w < x.curWeek || (w === x.curWeek && w <= x.lastScored)) return [now, 0];
+        if (w === x.curWeek) { const t = live.get(r.roster_id); return t ? [t.proj, t.sd] : [Math.max(now, ppg), 20]; }
+        if (mt && romWeek.has(w)) { const [m, v] = mt.wk[romWeek.get(w)]; return [m, Math.sqrt(v)]; }
+        return [ppg, 25];
+      });
+      return { rid: r.roster_id, maxPf: (r.settings?.ppts || 0) + (r.settings?.ppts_decimal || 0) / 100, wk };
+    });
+    return { s: raw.s, teams, odds: consolationOdds(teams), now: asItStands(teams) };
+  }
+
   async function leagueSchedule(x) {
     const s = x.settings, start = s.playoff_week_start || 15;
     const first = (x.lastScored || 0) + 1, wks = [];
@@ -1784,12 +1832,13 @@ footer a { color: inherit; }
       if (!weeks.length) return { unavailable: "The fantasy season is over, so there's nothing left to project." };
       const idp = leagues.some(x => (x.lg.roster_positions || []).some(q => ["DL", "LB", "DB", "IDP_FLEX"].includes(q)));
       const positions = ["QB", "RB", "WR", "TE", "K", "DEF", ...(idp ? ["DL", "LB", "DB"] : [])];
-      const [projWeeks, trending, scheds, dyns, pctOf] = await Promise.all([
+      const [projWeeks, trending, scheds, dyns, pctOf, consols] = await Promise.all([
         Promise.all(weeks.map(w => weekProjections(season, w, positions))),
         get("/players/nfl/trending/add?lookback_hours=24&limit=300").catch(() => []),
         Promise.all(leagues.map(x => leagueSchedule(x).catch(() => []))),
         Promise.all(leagues.map(x => dynastyFor(x).catch(e => { console.warn("No dynasty values for", x.lg.name, e); return null; }))),
-        rosteredPct(season)
+        rosteredPct(season),
+        Promise.all(leagues.map(x => consolFetch(x).catch(e => { console.warn("No consolation data for", x.lg.name, e); return null; })))
       ]);
       const trend = new Map((trending || []).map(t => [t.player_id, t.count]));
       const out = new Map();
@@ -1798,7 +1847,7 @@ footer a { color: inherit; }
         try {
           const model = buildModel(x, projWeeks, weeks);
           const dynBase = dyns[i], dyn = dynBase && valueDyn(dynBase, x);
-          out.set(x.lg.league_id, { model, dynBase, dyn, rankVer, odds: playoffSim(x, model, scheds[i]), adds: addsFor(x, model, trend), must: mustRosterFor(x, model, pctOf, trend), pctOf, trades: dyn ? dynastyTradesFor(x, model, dyn) : tradesFor(x, model) });
+          out.set(x.lg.league_id, { model, dynBase, dyn, rankVer, odds: playoffSim(x, model, scheds[i]), adds: addsFor(x, model, trend), must: mustRosterFor(x, model, pctOf, trend), pctOf, trades: dyn ? dynastyTradesFor(x, model, dyn) : tradesFor(x, model), consol: consols[i] && consolBuild(x, model, consols[i]) });
         } catch (e) { console.error("Season model failed for", x.lg.name, e); }
         await new Promise(r => setTimeout(r, 0));   // let the page breathe between leagues
       }
@@ -1878,6 +1927,29 @@ footer a { color: inherit; }
       <p class="ptiny">Lowest max PF first. Max PF for the rest of the season is estimated from each team's projected scores, scaled by how far its max PF has run ahead of its actual points so far.</p>`;
   }
 
+  function consolSection(x, c) {
+    if (c.error) return `<div class="swing"><span class="ptiny">Consolation: ${esc(c.error)}</span></div>`;
+    const s = c.s, cw = x.curWeek, T = c.teams, O = c.odds, N = c.now.teams;
+    const wkCell = (t, k) => { const w = s + k, [m, sd] = t.wk[k]; return w > cw ? `<span class="ptiny">${f1(m)}</span>` : sd ? `${f1(m)}<span class="ptiny">*</span>` : f1(m); };
+    const byPlace = [...T.keys()].sort((a, b) => N[a].place - N[b].place);
+    const tag = i => c.now.final.includes(i) ? '<span class="pill flat">final</span>' : c.now.toilet.includes(i) ? '<span class="pill tank">toilet</span>' : "";
+    const race = byPlace.map(i => `<tr class="${T[i].rid === x.myRosterId ? "me" : ""}"><td title="${esc(x.nameOf(T[i].rid))}">${N[i].place}. ${esc(x.nameOf(T[i].rid))} ${tag(i)}</td>
+      <td class="num">${f1(N[i].total)}<br><span class="ptiny">${wkCell(T[i], 0)} + ${wkCell(T[i], 1)}</span></td><td class="num">${pc(O[i].final)}</td><td class="num">${pc(O[i].champ)}</td><td class="num">${pc(O[i].sacko)}</td></tr>`).join("");
+    const trio = (one, label) => {
+      const ids = [...T.keys()].filter(i => (O[i].seed >= 10) === one).sort((a, b) => O[b].seed - O[a].seed), b = one ? 0 : 3;
+      return `<tr><td colspan="6" class="ptiny">${label}</td></tr>` + ids.map(i => `<tr class="${T[i].rid === x.myRosterId ? "me" : ""}"><td class="num">${O[i].seed}${c.now.champ === i && !N[i].outright ? `<span class="ptiny">→${O[i].seed + 1}</span>` : ""}</td><td title="${esc(x.nameOf(T[i].rid))}">${esc(x.nameOf(T[i].rid))}</td>
+        <td class="num">${N[i].outright ? "all" : N[i].balls}</td><td class="num">${pc(O[i].picks[b])}</td><td class="num">${pc(O[i].picks[b + 1])}</td><td class="num">${pc(O[i].picks[b + 2])}</td></tr>`).join("");
+    };
+    return `<div class="swing"><span class="ptiny">Consolation: total points in weeks ${s} and ${s + 1}. Top 2 play for a seed bump in week ${s + 2}; bottom 2 play the Toilet Bowl (loser takes the Sacko).</span></div>
+      <div class="tablewrap"><table class="rank cons">
+        <thead><tr><th>Team</th><th title="Week ${s} + week ${s + 1}">Total</th><th title="Makes the week-${s + 2} consolation final">Final</th><th title="Wins it: moves up one seed">Wins</th><th>Sacko</th></tr></thead>
+        <tbody>${race}</tbody></table></div>
+      <div class="tablewrap"><table class="rank cons-l">
+        <thead><tr><th>Seed</th><th>Team</th><th title="Ping-pong balls (of 20) for the trio's first draw if it ended as it stands">Balls</th><th>1st</th><th>2nd</th><th>3rd</th></tr></thead>
+        <tbody>${trio(true, "Trio One: picks 1–3")}${trio(false, "Trio Two: picks 4–6")}</tbody></table></div>
+      <p class="ptiny">Seeds 7–12 by regular-season max points for. Pick odds 60/25/15 (worst seed first), then 62.5/37.5 for the next pick; the consolation winner moves up one seed in his trio, and a trio's worst seed winning it takes that trio's first pick outright. Balls: as it stands, if every unfinished week scores its projection. Total: week ${s} + week ${s + 1}; * = live projection, grey = projected. →: seed after the bump, as it stands. Odds from 20,000 simulations; estimates, not guarantees.</p>`;
+  }
+
   function seasonCard(x, r) {
     const o = r.odds, m = r.model, tank = x.tag === "tank";
     const mine = o.team[o.me];
@@ -1920,7 +1992,7 @@ footer a { color: inherit; }
           <td class="num">${i + 1}</td><td title="${esc(x.nameOf(z.t.rid))}">${esc(x.nameOf(z.t.rid))}</td>
           <td class="num">${rec(z.rec)}</td><td class="num${o.pt && z.od.nowSeed <= o.pt ? "" : " ptiny"}">${z.od.nowSeed}${o.regLeft && z.od.projSeed !== z.od.nowSeed ? ` <span class="ptiny">→${z.od.projSeed}</span>` : ""}</td><td class="num">${f1(z.t.ppw)}</td><td class="num">${o.pt ? pc(z.od.playoff) : "–"}</td>${o.byes ? `<td class="num">${pc(z.od.bye)}</td>` : ""}
         </tr>`).join("")}</tbody></table></div>
-      ${o.lotto ? lottoSection(x, o) : ""}
+      ${r.consol ? consolSection(x, r.consol) : o.lotto ? lottoSection(x, o) : ""}
       <details class="weeks"><summary>Your roster, ${d ? "rest of season and dynasty value" : "rest of season"}</summary><div class="tablewrap"><table class="roster">
         <thead><tr><th>Player</th><th>Pos</th>${d ? `<th title="${d.custom ? "Your rankings, on FantasyCalc's value scale" : "FantasyCalc dynasty trade value"}">${d.custom ? "Yours" : "Dynasty"}</th>` : ""}<th>ROS pts</th><th>Over repl.</th></tr></thead>
         <tbody>${rosterRows.map(v => `<tr>
