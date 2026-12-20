@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PHS FFL Consolation</title>
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root { --bg: #0f1216; --surface: #171b21; --surface-2: #1f252d; --line: #2a313b; --text: #e8ecf1; --muted: #8b95a3;
+  --accent: #ff8a3d; --good: #43c59e; --bad: #ff5d6c; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 14px 12px 40px; }
+header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+h1 { font-size: 1.35rem; margin: 0; letter-spacing: .01em; }
+h1 span { color: var(--accent); }
+header .sub { color: var(--muted); font-size: .8rem; }
+header button { margin-left: auto; background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+h2 { font-size: 1rem; margin: 0 0 6px; }
+p.note { color: var(--muted); font-size: .78rem; margin: 8px 0 0; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-size: .72rem; font-weight: 600; text-transform: uppercase; text-align: right; padding: 4px 3px; border-bottom: 1px solid var(--line); }
+td { text-align: right; padding: 7px 3px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th:first-child, td:first-child { text-align: left; }
+td.team { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.seed { text-align: left; width: 2.8rem; }
+.lotto td:nth-child(2) { text-align: left; max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lotto th:nth-child(2) { text-align: left; }
+.small { color: var(--muted); font-size: .74rem; }
+.split { color: var(--muted); font-size: .72rem; white-space: nowrap; }
+.pill { display: inline-block; margin-top: 2px; font-size: .66rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; border-radius: 5px; padding: 1px 5px; margin-left: 2px; }
+.pill.final { background: rgba(67,197,158,.15); color: var(--good); }
+.pill.toilet { border: 1px dashed var(--bad); color: var(--bad); }
+tr.group td { color: var(--muted); font-size: .76rem; padding-top: 10px; }
+.games { display: grid; gap: 8px; }
+.game { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; }
+.game .k { color: var(--muted); font-size: .74rem; }
+.game .row { display: flex; justify-content: space-between; gap: 8px; }
+.game .row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err { color: var(--bad); }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>PHS FFL <span>Consolation</span></h1><div class="sub" id="sub">Loading…</div></div>
+    <button type="button" id="refresh">Refresh</button>
+  </header>
+  <div id="body"></div>
+  <p class="note">Live from Sleeper. Rules: seeds 7–12 by regular-season max points for; Trio One (10–12) draws picks 1–3, Trio Two (7–9) picks 4–6, never crossing. First pick of each trio: 60% worst seed, 25% middle, 15% best; next pick 62.5% to the lower seed of the two left. Weeks 1–2 of the playoffs: total points. Top 2 play in week 3 and the winner moves up one seed in his trio (a trio's worst seed winning gets that trio's first pick outright); bottom 2 play the Toilet Bowl and the loser takes the Sacko. Odds are estimates from 20,000 simulations of the unfinished games. <a href="./">Median Line</a></p>
+</main>
+<script src="consol.js"></script>
+<script>
+"use strict";
+const API = "https://api.sleeper.app/v1";
+const COMMISH = "hayden1234g";   // the league is found among this account's leagues by name
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const f1 = n => n == null || isNaN(n) ? "–" : n.toFixed(1);
+const pc = p => p == null ? "–" : p > 0.995 && p < 1 ? ">99%" : p < 0.005 && p > 0 ? "<1%" : Math.round(p * 100) + "%";
+const get = async path => { const r = await fetch(API + path); if (!r.ok) throw new Error(`Sleeper returned ${r.status}`); return r.json(); };
+const POS = ["QB", "RB", "WR", "TE", "K", "DEF"].map(p => "position%5B%5D=" + p).join("&");
+const ESPN_TEAM = { WSH: "WAS" };
+let timer = null;
+
+async function findLeague(season) {
+  const q = new URLSearchParams(location.search).get("league");
+  if (q) return get(`/league/${encodeURIComponent(q)}`);
+  const u = await get(`/user/${COMMISH}`);
+  const ls = await get(`/user/${u.user_id}/leagues/nfl/${season}`);
+  const lg = (ls || []).find(l => /phs\s*ffl/i.test(l.name || ""));
+  if (!lg) throw new Error(`No PHS FFL league found for ${season}.`);
+  return lg;
+}
+
+// How much of each NFL team's game is left this week (1 = not started, 0 = final).
+async function gameClock(season, week) {
+  const games = new Map();
+  try {
+    const d = await (await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=${week}&dates=${season}`)).json();
+    for (const e of d.events || []) {
+      const st = e.status || {}, type = st.type || {};
+      let rem = 1;
+      if (type.state === "post") rem = 0;
+      else if (type.state === "in") { const [mm, ss] = String(st.displayClock || "0:00").split(":").map(Number); rem = st.period >= 5 ? 0 : Math.max(0, Math.min(1, ((4 - st.period) * 15 + (mm || 0) + (ss || 0) / 60) / 60)); }
+      for (const c of e.competitions?.[0]?.competitors || []) if (c.team?.abbreviation) games.set(ESPN_TEAM[c.team.abbreviation] || c.team.abbreviation, { rem, live: type.state === "in" });
+    }
+  } catch {}
+  return team => games.get(team) || { rem: games.size ? 0 : 1, live: false };   // no game listed = bye
+}
+
+async function projections(season, week) {
+  try { return new Map((await (await fetch(`https://api.sleeper.app/projections/nfl/${season}/${week}?season_type=regular&${POS}`)).json()).map(x => [x.player_id, x])); }
+  catch { return new Map(); }
+}
+
+// Projected final [mean, sd] for one team's starters: points so far + the unplayed share of each projection.
+function project(starters, now, proj, sc, clock) {
+  let rem = 0, vr = 0;
+  for (const pid of starters || []) {
+    if (!pid || pid === "0") continue;
+    const x = proj.get(pid), team = x?.team || x?.player?.team || (isNaN(pid) ? pid : null);
+    const full = x ? Math.max(0, Object.entries(x.stats || {}).reduce((a, [k, v]) => a + v * (sc[k] || 0), 0)) : 0;
+    const g = clock ? clock(team) : { rem: 1 };
+    rem += full * g.rem; const sd = full > 0 ? Math.sqrt(g.rem) * (0.45 * full + 2) : 0; vr += sd * sd;
+  }
+  return [now + rem, Math.sqrt(vr)];
+}
+
+async function load() {
+  clearTimeout(timer);
+  try {
+    const state = await get("/state/nfl");
+    const season = new URLSearchParams(location.search).get("season") || state.league_season;
+    const lg = await findLeague(season);
+    const s = lg.settings?.playoff_week_start || 15, sc = lg.scoring_settings || {};
+    const current = String(season) === String(state.league_season) && state.season_type === "regular";
+    const cw = current ? state.week : 99, lastScored = lg.settings?.last_scored_leg || 0;
+    const weeks = [s, s + 1, s + 2];
+    const [rosters, users, bracket, ...ms] = await Promise.all([get(`/league/${lg.league_id}/rosters`), get(`/league/${lg.league_id}/users`),
+      get(`/league/${lg.league_id}/winners_bracket`).catch(() => []), ...weeks.map(w => w <= cw ? get(`/league/${lg.league_id}/matchups/${w}`).catch(() => []) : Promise.resolve([]))]);
+    const name = new Map(users.map(u => [u.user_id, u.metadata?.team_name || u.display_name]));
+    const teamName = r => name.get(r.owner_id) || `Team ${r.roster_id}`;
+    const byWeek = weeks.map((w, i) => new Map((ms[i] || []).map(m => [m.roster_id, m])));
+
+    // The 6 teams outside the playoffs: everyone not in the winners bracket (or, before it exists, by standings).
+    const inPo = new Set();
+    for (const g of bracket || []) for (const t of [g.t1, g.t2]) if (typeof t === "number") inPo.add(t);
+    if (!inPo.size) {
+      const pt = lg.settings?.playoff_teams || 6, w = r => (r.settings?.wins || 0) + (r.settings?.ties || 0) / 2;
+      const f = r => (r.settings?.fpts || 0) + (r.settings?.fpts_decimal || 0) / 100;
+      const o = [...rosters].sort((a, b) => w(b) - w(a) || f(b) - f(a));
+      let b = pt - 1; for (let j = pt; j < o.length; j++) if (f(o[j]) > f(o[b])) b = j;   // last spot: most points for
+      const pick = o.splice(b, 1)[0]; o.splice(pt - 1, 0, pick);
+      o.slice(0, pt).forEach(r => inPo.add(r.roster_id));
+    }
+    const rs = rosters.filter(r => !inPo.has(r.roster_id));
+    if (rs.length !== 6) throw new Error(`Expected 6 teams outside the playoffs; Sleeper shows ${rs.length}.`);
+
+    // Each unfinished week: this week from live scores + projections, later weeks from projections.
+    const liveW = weeks.find(w => w === cw && w > lastScored);
+    const later = weeks.filter(w => w > cw);
+    const [clock, projNow, ...projLater] = await Promise.all([liveW ? gameClock(season, liveW) : null, liveW ? projections(season, liveW) : null, ...later.map(w => projections(season, w))]);
+    const teams = rs.map(r => {
+      const lastStarters = [...byWeek].reverse().map(m => m.get(r.roster_id)?.starters).find(x => x?.length) || r.starters || [];
+      const wk = weeks.map((w, i) => {
+        const m = byWeek[i].get(r.roster_id), now = m?.points || 0;
+        if (w < cw || w <= lastScored) return [now, 0];
+        if (w === liveW) return project(m?.starters || lastStarters, now, projNow, sc, clock);
+        return project(lastStarters, 0, projLater[later.indexOf(w)], sc, null);
+      });
+      return { rid: r.roster_id, name: teamName(r), maxPf: (r.settings?.ppts || 0) + (r.settings?.ppts_decimal || 0) / 100, wk };
+    });
+    render(lg, s, cw, teams, consolationOdds(teams), asItStands(teams));
+    $("sub").textContent = `Week ${Math.min(cw, s + 2)} · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    if (liveW) timer = setTimeout(load, 60000);   // games this week: keep it live
+  } catch (e) {
+    $("sub").innerHTML = `<span class="err">${esc(e.message || "Couldn't load from Sleeper.")}</span>`;
+  }
+}
+
+function render(lg, s, cw, T, O, now) {
+  const N = now.teams;
+  const wk = (t, k) => { const w = s + k, [m, sd] = t.wk[k]; return w > cw ? `<span class="small">${f1(m)} proj</span>` : sd ? `${f1(m)}*` : f1(m); };
+  const tag = i => now.final.includes(i) ? '<span class="pill final">final</span>' : now.toilet.includes(i) ? '<span class="pill toilet">toilet</span>' : "";
+  const race = [...T.keys()].sort((a, b) => N[a].place - N[b].place).map(i => `<tr>
+    <td class="team">${N[i].place}. ${esc(T[i].name)}${tag(i) ? "<br>" + tag(i) : ""}</td>
+    <td>${f1(N[i].total)}<br><span class="split">${wk(T[i], 0)} + ${wk(T[i], 1)}</span></td>
+    <td>${pc(O[i].final)}</td><td>${pc(O[i].champ)}</td><td>${pc(O[i].sacko)}</td></tr>`).join("");
+  const game = (label, pair) => `<div class="game"><div class="k">${label}</div>${pair.map(i => `<div class="row"><span>${esc(T[i].name)}</span><span>${s + 2 > cw ? `<span class="small">proj</span> ` : ""}${f1(T[i].wk[2][0])}</span></div>`).join("")}</div>`;
+  const trio = (one, label) => {
+    const ids = [...T.keys()].filter(i => (O[i].seed >= 10) === one).sort((a, b) => O[b].seed - O[a].seed), b = one ? 0 : 3;
+    return `<tr class="group"><td colspan="6">${label}</td></tr>` + ids.map(i => `<tr>
+      <td class="seed">${O[i].seed}${now.champ === i && !N[i].outright ? `<span class="small">→${O[i].seed + 1}</span>` : ""}</td><td>${esc(T[i].name)}</td>
+      <td>${N[i].outright ? "all" : N[i].balls}</td><td>${pc(O[i].picks[b])}</td><td>${pc(O[i].picks[b + 1])}</td><td>${pc(O[i].picks[b + 2])}</td></tr>`).join("");
+  };
+  $("body").innerHTML = `
+    <section><h2>The race: weeks ${s} and ${s + 1}</h2>
+      <table><thead><tr><th>Team</th><th>Total</th><th title="Makes the week-${s + 2} consolation final">Final</th><th title="Wins the final: moves up one seed">Wins</th><th>Sacko</th></tr></thead><tbody>${race}</tbody></table>
+      <p class="note">Total = week ${s} + week ${s + 1}. * = still playing (live projection). Top 2 go to the final, bottom 2 to the Toilet Bowl, as it stands.</p></section>
+    <section><h2>Week ${s + 2} games, as it stands</h2><div class="games">
+      ${game("Consolation final: winner moves up a seed", now.final)}
+      ${game("Toilet Bowl: loser takes the Sacko", now.toilet)}</div></section>
+    <section><h2>Draft lotto</h2>
+      <table class="lotto"><thead><tr><th>Seed</th><th>Team</th><th title="Ping-pong balls (of 20) for the trio's first draw, as it stands">Balls</th><th>1st</th><th>2nd</th><th>3rd</th></tr></thead>
+      <tbody>${trio(true, "Trio One: picks 1–3")}${trio(false, "Trio Two: picks 4–6")}</tbody></table>
+      <p class="note">Balls: as it stands, out of 20 for the trio's first draw (12 / 5 / 3 by seed; "all" = pick awarded outright). 1st / 2nd / 3rd: each team's odds at its trio's picks, over every way the consolation can still go. →: seed after the consolation bump.</p></section>`;
+}
+
+$("refresh").onclick = load;
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
+load();
+</script>
+</body>
+</html>
