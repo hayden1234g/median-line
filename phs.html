@@ -24,12 +24,12 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th { color: var(--muted); font-size: .72rem; font-weight: 600; text-transform: uppercase; text-align: right; padding: 4px 3px; border-bottom: 1px solid var(--line); }
 td { text-align: right; padding: 7px 3px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th:first-child, td:first-child { text-align: left; }
-td.team { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.team { max-width: 7.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.seed { text-align: left; width: 2.8rem; }
 .lotto td:nth-child(2) { text-align: left; max-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lotto th:nth-child(2) { text-align: left; }
 .small { color: var(--muted); font-size: .74rem; }
-.split { color: var(--muted); font-size: .72rem; white-space: nowrap; }
+.split { color: var(--muted); font-size: .7rem; white-space: nowrap; }
 .pill { display: inline-block; margin-top: 2px; font-size: .66rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; border-radius: 5px; padding: 1px 5px; margin-left: 2px; }
 .pill.final { background: rgba(67,197,158,.15); color: var(--good); }
 .pill.toilet { border: 1px dashed var(--bad); color: var(--bad); }
@@ -39,6 +39,15 @@ tr.group td { color: var(--muted); font-size: .76rem; padding-top: 10px; }
 .game .k { color: var(--muted); font-size: .74rem; }
 .game .row { display: flex; justify-content: space-between; gap: 8px; }
 .game .row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game .row b { font-weight: 600; }
+.game details { margin-top: 6px; }
+.game summary { color: var(--muted); font-size: .74rem; cursor: pointer; }
+.lu { width: 100%; border-collapse: collapse; font-size: .74rem; margin-top: 4px; table-layout: fixed; }
+.lu td { padding: 1px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lu td.pos { width: 2.6em; color: var(--muted); text-align: left; }
+.lu td.nm { text-align: left; }
+.lu td.pts { width: 6.6em; text-align: right; }
+.lu tr.who td { color: var(--muted); padding-top: 6px; text-align: left; }
 .err { color: var(--bad); }
 a { color: var(--accent); }
 </style>
@@ -110,6 +119,18 @@ function project(starters, now, proj, sc, clock) {
   return [now + rem, Math.sqrt(vr)];
 }
 
+// One starter's line: points so far and projected final (so far + the unplayed share of the projection).
+function lineup(m, proj, sc, clock) {
+  return (m?.starters || []).map((pid, k) => {
+    if (!pid || pid === "0") return { pos: "", name: "(empty)", now: 0, proj: 0 };
+    const x = proj?.get(pid), pl = x?.player || {}, team = x?.team || pl.team || (isNaN(pid) ? pid : "");
+    const now = m.starters_points?.[k] || 0;
+    const full = x ? Math.max(0, Object.entries(x.stats || {}).reduce((a, [st, v]) => a + v * (sc[st] || 0), 0)) : 0;
+    const name = isNaN(pid) ? `${pid} D/ST` : [pl.first_name, pl.last_name].filter(Boolean).join(" ") || `Player ${pid}`;
+    return { pos: isNaN(pid) ? "DEF" : pl.position || "", name, team, now, proj: now + full * (clock ? clock(team).rem : 1) };
+  });
+}
+
 async function load() {
   clearTimeout(timer);
   try {
@@ -154,7 +175,16 @@ async function load() {
       });
       return { rid: r.roster_id, name: teamName(r), maxPf: (r.settings?.ppts || 0) + (r.settings?.ppts_decimal || 0) / 100, wk };
     });
-    render(lg, s, cw, teams, consolationOdds(teams), asItStands(teams));
+    const w3 = byWeek[2], live3 = liveW === s + 2;
+    const champ = (bracket || []).find(g => g.p === 1 && typeof g.t1 === "number" && typeof g.t2 === "number");
+    const side = rid => {
+      const m = w3.get(rid), r = rosters.find(x => x.roster_id === rid), now = m?.points || 0;
+      const pr = live3 ? project(m?.starters, now, projNow, sc, clock)[0] : s + 2 > cw ? null : now;
+      return { name: r ? teamName(r) : `Team ${rid}`, now, proj: pr, lines: m ? lineup(m, live3 ? projNow : null, sc, live3 ? clock : null) : [] };
+    };
+    const champGame = champ ? [side(champ.t1), side(champ.t2)] : null;
+    const sides = new Map(teams.map(t => [t.rid, side(t.rid)]));
+    render(lg, s, cw, teams, consolationOdds(teams), asItStands(teams), { champGame, sides, live3 });
     $("sub").textContent = `Week ${Math.min(cw, s + 2)} · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
     if (liveW) timer = setTimeout(load, 60000);   // games this week: keep it live
   } catch (e) {
@@ -162,7 +192,7 @@ async function load() {
   }
 }
 
-function render(lg, s, cw, T, O, now) {
+function render(lg, s, cw, T, O, now, W3) {
   const N = now.teams;
   const wk = (t, k) => { const w = s + k, [m, sd] = t.wk[k]; return w > cw ? `<span class="small">${f1(m)} proj</span>` : sd ? `${f1(m)}*` : f1(m); };
   const tag = i => now.final.includes(i) ? '<span class="pill final">final</span>' : now.toilet.includes(i) ? '<span class="pill toilet">toilet</span>' : "";
@@ -170,7 +200,13 @@ function render(lg, s, cw, T, O, now) {
     <td class="team">${N[i].place}. ${esc(T[i].name)}${tag(i) ? "<br>" + tag(i) : ""}</td>
     <td>${f1(N[i].total)}<br><span class="split">${wk(T[i], 0)} + ${wk(T[i], 1)}</span></td>
     <td>${pc(O[i].final)}</td><td>${pc(O[i].champ)}</td><td>${pc(O[i].sacko)}</td></tr>`).join("");
-  const game = (label, pair) => `<div class="game"><div class="k">${label}</div>${pair.map(i => `<div class="row"><span>${esc(T[i].name)}</span><span>${s + 2 > cw ? `<span class="small">proj</span> ` : ""}${f1(T[i].wk[2][0])}</span></div>`).join("")}</div>`;
+  // score now (projected final) while the week is live; lineups underneath
+  const score = x => x.proj == null ? `<span class="small">not started</span>` : W3.live3 ? `<b>${f1(x.now)}</b> <span class="small">(${f1(x.proj)})</span>` : `<b>${f1(x.now)}</b>`;
+  const pts = l => W3.live3 ? `${f1(l.now)} <span class="small">(${f1(l.proj)})</span>` : f1(l.now);
+  const lu = sd => `<tr class="who"><td colspan="3">${esc(sd.name)}</td></tr>` + sd.lines.map(l => `<tr><td class="pos">${esc(l.pos)}</td><td class="nm">${esc(l.name)}${l.team ? ` <span class="small">${esc(l.team)}</span>` : ""}</td><td class="pts">${pts(l)}</td></tr>`).join("");
+  const card = (label, two) => `<div class="game"><div class="k">${label}</div>${two.map(x => `<div class="row"><span>${esc(x.name)}</span><span>${score(x)}</span></div>`).join("")}
+    ${two.some(x => x.lines.length) ? `<details open><summary>Lineups</summary><table class="lu"><colgroup><col style="width:2.4em"><col><col style="width:6.4em"></colgroup>${two.map(lu).join("")}</table></details>` : ""}</div>`;
+  const game = (label, pair) => card(label, pair.map(i => W3.sides.get(T[i].rid)));
   const trio = (one, label) => {
     const ids = [...T.keys()].filter(i => (O[i].seed >= 10) === one).sort((a, b) => O[b].seed - O[a].seed), b = one ? 0 : 3;
     return `<tr class="group"><td colspan="6">${label}</td></tr>` + ids.map(i => `<tr>
@@ -181,7 +217,8 @@ function render(lg, s, cw, T, O, now) {
     <section><h2>The race: weeks ${s} and ${s + 1}</h2>
       <table><thead><tr><th>Team</th><th>Total</th><th title="Makes the week-${s + 2} consolation final">Final</th><th title="Wins the final: moves up one seed">Wins</th><th>Sacko</th></tr></thead><tbody>${race}</tbody></table>
       <p class="note">Total = week ${s} + week ${s + 1}. * = still playing (live projection). Top 2 go to the final, bottom 2 to the Toilet Bowl, as it stands.</p></section>
-    <section><h2>Week ${s + 2} games, as it stands</h2><div class="games">
+    <section><h2>Week ${s + 2} games, as it stands</h2>${W3.live3 ? `<p class="note">Score now (projected final).</p>` : ""}<div class="games">
+      ${W3.champGame ? card("Championship", W3.champGame) : ""}
       ${game("Consolation final: winner moves up a seed", now.final)}
       ${game("Toilet Bowl: loser takes the Sacko", now.toilet)}</div></section>
     <section><h2>Draft lotto</h2>
